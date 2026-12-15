@@ -91,9 +91,447 @@ Method: Blueprint only, edited over MCP (`BlueprintTools.write_graph_dsl` + `Obj
   - At the end the view returns to the starting pitch (−1.0° vs −1.2°). 0 Accessed None errors in WhaleCutscene.
 - **Backup** before this change: `Saved/Backup/BP_WhaleCutscene_ViewPitch_20261209_114147/`.
 
+### Player lock + loop speed (2026-12-10)
+
+- **Backup** before this change: `Saved/Backup/BP_WhaleCutscene_LockSpeed_20261210_171100/` (uasset, actor package, `dsl/*.txt` for all 27 graphs).
+- **Why the old lock failed:** `BP_HandHeldCamera_Pawn`'s Move Forward/Right call `AddMovementInput` with **bForce=true**, which ignores `SetIgnoreMoveInput`. Vertical Look writes the spring arm rotation directly, which ignores `SetIgnoreLookInput`. HorrorEngine (child actor) has its own input bindings (crouch, lean, use, run, jump).
+- **Where the lock lives** (all in BP_WhaleCutscene; the pawn is not edited):
+  - `LockPlayer` (called from StartCutscene) does all of the following:
+    - SetIgnoreMove/LookInput(true) and DisableInput on the pawn and HorrorEngine.
+    - On the CMC: StopMovementImmediately, ConsumeMovementInputVector, StopJumping, and tick off (the original tick state is saved).
+    - HaltSprint, and Sprinting/PressingSprint set to false.
+    - AddTickPrerequisiteActor via `EnsureTickOrder`, so the lock applies on the trigger frame.
+  - `EnforceLock` runs every frame from PostTick while `bPlayerLocked`: it re-zeros velocity and input and re-asserts the ignore flags.
+  - `UnlockPlayer` → `UnlockHEInput` + `UnlockPawn` (called from EndCutscene). It sets the ignore flags to false, re-enables input and restores the CMC tick.
+  - Fail-safes:
+    - Watchdog `LockMaxSeconds` (25 s).
+    - Auto-release if the pawn becomes invalid.
+    - `EventEndPlay` → `FailSafeRelease`.
+  - Sprint is cleared rather than restored, so the player must press sprint again.
+- **Loop speed:**
+  - `LoopSpeed` = **874** (Loop category, editable). This is the measured intro average (10.47k uu / 12 s); it was 205.
+  - `LoopSpeedBlendTime` = 1.5 s, the ease from join speed to LoopSpeed (it was 8).
+  - The loop is still distance-based (TickLoop).
+- **Rotation in the loop:** new `LoopRotSmoothSpeed` = 12 (Breach category). It is used only when State==3. The intro still uses `WhaleRotSmoothSpeed` 4.
+  - At 874 uu/s, smoothing 4 lagged the tangent by about 12°. That let the mesh box come within 200 of SM_Aqua_Hall (106 hits). With 12 there are 0 hits.
+- **Anim rate:** unchanged, `clamp(speed/AnimRefSpeed 300, 0.6, 1.8)`. In the loop it sits at 1.8 (the cap); lower `AnimRateMax` / raise `AnimRefSpeed` if the swim looks fast.
+- **Debug/test (CDO defaults):**
+  - `DebugMoveTest` 0 = off, 1 = teleport into the trigger and force input every frame, 2 = run into the trigger.
+  - `SpeedLog` → `[LUCID] SPD`. `RuntimeClearance` → `[LUCID] RTCLEAR` (an actual-pose box sweep every 50 uu for `SpeedLogSeconds` 65). Both only run while `bLogFrames` is on.
+  - Log analyzer used: the scratchpad `analyze.ps1` (not kept in the repo).
+- **PIE note:** use `PlayMode_InEditorFloating`. In-viewport PIE throttles to about 3 fps when the editor isn't foreground.
+- **Saving:** the placed actor package stores no overrides for whale variables, so all values come from the BP CDO (saved).
+
 ### Assumptions and caveats
 
 - The ceiling is taken to be the water surface (z 9306), and the whale is not checked above it.
 - Fish (246 actors) are excluded from the validation sweep.
 - The path is shaped for the existing geometry, so neither roll nor scaling was needed.
 - No other cutscene trigger was found along the walk to TRG_WhaleDeck. A real keyboard walk from the tunnel entrance was not tested; only the trigger and the input restore were checked.
+
+## SheepWolfBeat — the sheep wakes and runs, then the wolf appears (2026-12-13)
+
+Method: Blueprint only, edited over MCP. The whale cutscene was not touched. Since v2 (below), player **movement** is locked during the wake-up and jump; looking around is never locked.
+
+- Asset: `/Game/LUCID/HouseGB/SheepWolfBeat/BP_SheepWolfBeat`, plus `M_SWB_WolfEye` (unlit, `EyeColor` × `Glow` → emissive).
+- Placed instance: `SWB_SheepWolfBeat` (`BP_SheepWolfBeat_C_UAID_BCFCE7F1B56BCD1D03_1957686541`) at (182500, 1000, 450).
+  - Outliner folder: `HouseGB/Gameplay/SheepWolfBeat`.
+- New TargetPoints in the same folder:
+  - `SWB_TP_DetourA` (183830, −420, 800) and `SWB_TP_DetourB` (183830, −720, 800) route around the barricade at GBT_TP_SheepRun_05.
+  - `SWB_TP_Vanish` (183500, −3350, 800) is where the sheep disappears.
+- Backup and original transforms: `Saved/Backup/SheepWolfBeat_20261213_031831/`.
+  - Holds `original_state.md` and the original CLAUDE.md.
+  - **Existing actors are not edited in the editor.** The sheep, the CutSceneWakeUpSheep cube, the wolf and 8 existing lights are changed only at runtime.
+
+### Actors used (actual names)
+
+- Sheep `Anim_Sheep_Lie_sleep_loop`: the original actor, not duplicated. Only anims from `/Game/Sheep/Animations` are used.
+- Start: the `CutSceneWakeUpSheep` cube (it has no logic of its own).
+  - The BP has its own `StartTrigger` box at the cube's position, (181400, 3362, 560), extent (110, 70, 110).
+  - At runtime the cube is hidden and its collision is turned off, because it blocks the doorway.
+- Wolf: `eurasian_wolfCarnivora_idle_B2` (scale 4, its existing idle anim). Hidden until the reveal, then moved to WolfSpawn.
+- `PathTargets`, in order:
+  - GB_TP_SheepRun_01 → 02 → 03 → 04
+  - GBT_TP_SheepRun_00 → 01 → 02 → 03 → 04
+  - SWB_TP_DetourA → DetourB
+  - GBT_TP_SheepRun_06
+  - GBT_TP_WolfExit → GBT_TP_WolfSpawn → SWB_TP_Vanish
+- Naming: the 6 points named in the brief are really two series, `GB_TP_SheepRun_00..04` and `GBT_TP_SheepRun_00..06`. "GB_TP_SheepRun_03" is (183500, 3400). GBT_TP_SheepRun_05 is skipped because it sits in the barricade.
+- `GB_TRG_SheepWake` (an old TriggerBox with no logic) is left alone and not used.
+- Anim_Sheep_Jump_Run_RM (a standing preview sheep in the tunnel at 183385, −1070) is listed in `HideActors`, so it is hidden and its collision turned off at runtime.
+
+### How it works (states)
+
+| State | What happens |
+|---|---|
+| 0 | Waiting for the trigger (`bPlayOnce`) |
+| 1 | Lie_sleep_end |
+| 2 | Lie_loop1 for `StartlePause` |
+| 3 | Lie_end |
+| 4 | Turn in place with Walk_F_IP toward the route |
+| 7 | Jump off the sofa with Jump_F_IP (v2) |
+| 5 | Run |
+| 6 | Wait on flat ground, turned to face the player (v2) |
+| 8 | Arrived |
+| 9 | Wolf cue |
+| 11 | Flicker |
+| 12 | Wolf reveal |
+| 13 | Wolf turns to face the player |
+
+- **Animation:** an AnimBP cannot be created over MCP (it opens a blocking modal), so the BP uses `PlaySlotAnimationAsDynamicMontage("DefaultSlot")` + `SetAnimation(firstMontage)`.
+  - Each new clip crossfades in over `AnimBlendTime` before the previous one ends.
+  - Play rate = clamp(speed / `AnimRunRefSpeed`, `AnimRateMin`, `AnimRateMax`). Walk uses `AnimWalkRefSpeed`.
+- **Speed:** `SheepSpeed` = the player's real max speed × `SpeedMultiplier`.
+  - The player's max is the largest of: the CMC MaxWalkSpeed, BP_HandHeldCamera_Pawn's Run/Walk Speed, and `PlayerSpeedFallback`.
+  - Measured: run 500, so the sheep runs at 575.
+- **Wait:** if `Lead` > `MaxLeadDistance`, the sheep decelerates, idles and turns its head back by `LookBackFraction`. It resumes when `Lead` < `ResumeDistance`. There is no timeout.
+  - `Lead` = max(straight-line distance, S − PlayerS).
+  - Once S ≥ WolfSpawnS − 100, `Lead` is forced to 0, so the sheep runs straight into the dark.
+- **Path and ground:**
+  - The spline is built from the TPs, with fillets at the corners (`CornerCut`).
+  - Ground: a line trace each frame, ignoring the sheep, wolf, player and HideActors. Pitch comes from front/back traces.
+  - A step down > 8 + 0.7·v·dt counts as a fall and uses `Gravity`.
+- **Vanish:** after ARRIVE, the sheep is hidden when `EstimateLux` < `VanishLuxThreshold` or the player can't see it.
+- **Wolf reveal:** happens only if the player is within `WolfRevealDistance`, the wolf is inside `WolfRevealViewAngle`, and line of sight is clear.
+  - Order: flicker `L_Flicker` at `FlickerToggleTimes` (2 blinks, then off) → `WolfDelayAfterFlicker` → unhide the wolf facing the player.
+  - Then: eyes on (sphere meshes on the bones `Head_Eyeball_L/R`), growl `Angry_Wolf_Growl_Cue` at `GrowlVolume`, and `OnWolfAppeared` fires.
+  - Rim light and eye glow fade in over `WolfFadeTime`.
+- **Lights** (all inside the BP; 7 lights, 2 cast shadows):
+
+  | Light | Intensity |
+  |---|---|
+  | L_SofaWarm (spot, shadow) | 8 |
+  | L_HallCool | 3 |
+  | L_LandingCold | 2 |
+  | L_RoomCold | 1.2 |
+  | L_Flicker | 2 |
+  | L_DeepDark | 0.5 |
+  | L_WolfRim (spot, shadow) | 0 → 3 |
+
+  - Existing lights listed in `DimLights` are faded to their original value × `DimMultipliers` over `DimFadeTime` after the start:
+
+    | Light | Multiplier |
+    |---|---|
+    | GB_PL_12 | 0.6 |
+    | GB_PL_13 | 0.4 |
+    | GBT_PL_00 | 0.25 |
+    | GBT_PL_01 | 0.2 |
+    | GBT_PL_02 | 0.12 |
+    | GBT_PL_03 | 0.1 |
+    | GBT_PL_06 | 0.05 |
+    | PointLight15 | 0.2 |
+
+  - The PPV `PP_DarkZone` (inside the PPZone box, priority 10) limits auto exposure to 0.5–3.0. No fog.
+- **Sound:** no music. The growl is an existing asset. The project has no sheep footstep or breathing sounds, so those are skipped.
+
+### Tunable variables (categories `SheepWolf|Refs/Tuning/Anim/Wolf/Lights/Debug`)
+
+`SpeedMultiplier` 1.15, `MaxLeadDistance` 1200, `ResumeDistance` 700, `WolfRevealDistance` 2000, `WolfRevealViewAngle` 30,
+`StartlePause` 0.5, `SheepAccel` 700, `SheepDecel` 900, `TurnRate` 150, `CornerCut` 140, `AnimRunRefSpeed` **300**, `AnimWalkRefSpeed` **160**,
+`RunGaitSpeed` 170, `AnimRateMax` 2.2, `AnimBlendTime` 0.25, `VanishLuxThreshold` 0.05, `FlickerToggleTimes` [0, .1, .18, .4, .48],
+`WolfDelayAfterFlicker` 0.8, `WolfFadeTime` 2.5, the light intensities and colors (Sofa/Cold/DeepDark), `WolfEyeGlow` 40, `GrowlVolume` 0.45.
+
+### Debug
+
+- Log prefix `[LUCID] SWB`. Main tags:
+  - Setup: `INIT`, `PATH`, `PATHCP`, `VALIDATE`.
+  - Run: `START`, `STATE`, `ANIM` (pop), `SPD`, `INPUT`, `WAIT`/`RESUME`, `FALL`/`LAND`, `RTHIT`.
+  - Feet: `FOOT2`, and `FS` (local hoof position per frame).
+  - End: `ARRIVE`, `CHECKPOINT`, `SUMMARY`, `VANISH`, `WOLFCUE`, `FLICKER`, `WOLF`, `WOLFDONE`.
+- `DebugMode` (instance value 0):
+  - 1: teleport the player to (181300, 3800) in the corridor, walk into the trigger, walk out and back in to test play-once, then stand still.
+  - 2: same as 1, then follow the spline after `DebugStandSeconds`.
+- PIE: `StartPIE` with `startTransform` (181300, 3800, 545), yaw −90, `PlayMode_InEditorFloating`. The editor ran at about 9–17 fps.
+- Frame step: Dt = min(DeltaSeconds, 0.1), so the animation and the movement stay in sync at low fps.
+- Foot-slide check: use the `FS` logs (local hoof Y vs montage position). The Run_F_IP stance is about −300 uu/s at rate 1, which is why the reference speed is 300. Walk_F_IP is about −162.
+
+### PIE results (DebugMode 2)
+
+- Compile: 0 errors/warnings (`warnings_as_errors`).
+- Pre-run capsule check: 172 samples, 1 hit (the sheep's own start inside the sofa mesh), noGround 0.
+- Trigger: fires once. Re-entering logs `TRIGGER re-entry ignored`.
+- `INPUT`: ignored 0/97 times.
+- Speed: ratio 1.15 in every `SPD` line (575/500).
+- Wait/resume: 6 waits (lead 1200–1229) and 6 resumes (lead 688–697). The longest wait, 10.5 s, was while the player stood still.
+- `RTHIT` (box sweep every 50 uu, bottom 30 uu above the feet): 0/171.
+- Checkpoint XY error:
+  - GB_TP_SheepRun_03: 59 (the corner fillet).
+  - GBT_TP_SheepRun_03: 2–23.
+  - GBT_TP_WolfSpawn: 1.6–17.
+- Pops: max 0.14 at the wake blend, steady ≤ 0.03.
+- Feet: hoof stance speed in the run is −5.5 / +1.4 uu/s (< 1% slide).
+- Sequence: ARRIVE → VANISH (lux 0.001, in darkness) → WOLFCUE (dist 850–990, dot 0.9999) → FLICKER ×5 toggles → WOLF + growl → WOLFDONE.
+- No light warnings in the log.
+
+### Caveats
+
+- Between GBT_TP_SheepRun_03 (platform at z 950) and 04 (floor at 730) the level has a 220 uu drop.
+  - The sheep falls with gravity (`FALL`/`LAND`). The player has to drop there too.
+- The sofa is 45 uu above the floor; since v2 the sheep jumps down with Jump_F_IP.
+- Below 80 uu/s the walk rate is clamped to 0.5, so a little foot slide is possible during the brief slowdown.
+- Not tested: walking with a real keyboard/mouse; all tests used DebugMode.
+- Some legacy variables are unused (LuxLights, EyeMID_L/R, RotSmooth, …) and can be deleted.
+- After `set_variable_category`, DSL getters/setters for the categorized variables become `Variables|SheepWolf|<Cat>|GetX` (they used to be `Variables|Default|...`).
+
+### v2: movement lock, sofa jump, flat-ground waits facing the player (2026-12-13, afternoon)
+
+- **Backup** before this change: `Saved/Backup/SheepWolfBeat_v2_20261213/` (BP uasset, actor package, CLAUDE.md, `dsl/*.txt` for all 34 graphs).
+- **DSL source** of the new and rewritten graphs: `Saved/SWB_work/swb_v2.txt`. It uses my macro form (`$Var`, `set!`, `log`, `call`), so it is not raw DSL. `varmap.json` there maps variable names to DSL ids.
+- New graphs: `AnalyzePath`, `FindFlatStop`, `LogWait`, `StartJump`, `TickJump`, `LockMove`, `UnlockMove`, `EnforceMoveLock`.
+- Rewritten graphs: `Init`, `TryTrigger`, `TickBeat`, `StepState`, `TickTurn`, `TickRun`, `UpdateRunAnim`, `PlayClip` (clip 7 = `AnimJump`), `ApplySheepPose`, `FootMetric`, `DebugDrive`.
+- **Movement lock** (`bLockMoveDuringIntro`, default true):
+  - `LockMove` runs on the trigger frame: CMC `StopMovementImmediately` + `DisableMovement` (MOVE_None).
+  - `EnforceMoveLock` re-applies both every frame. This also beats the pawn's `AddMovementInput(bForce=true)`.
+  - Release: when State reaches `MoveUnlockState` (5, the start of the run; state 7, the jump, doesn't count), or after the watchdog `MoveLockMaxSeconds` (20). Release calls `SetMovementMode(Walking)`.
+  - Look is untouched: no `SetIgnoreLookInput` and no `DisableInput`, and HorrorEngine is not touched.
+  - Why it is not locked for the whole sequence: the chase and the wait/resume logic need the player to move.
+- **Jump** (`AnimJump` = Anim_Sheep_Jump_F_IP, 2.0 s):
+  - `AnalyzePath` samples ground every 25 uu along the spline into `GSamp`. `JumpS` is the first drop of more than 20 within `JumpMaxStartDist` (here 50: the sofa edge).
+  - TickTurn → StartJump → TickJump. TickJump is driven by the montage position (`JumpU`, monotonic).
+  - Forward motion: `JumpKeyT` [0, .33, .5, .62, 1.25, 1.42, 1.6] → `JumpKeyX` [0, 22, 32, 53, 163, 187.5, 204.5].
+  - Height phases:
+    - Push from `JumpPushTime` (.5) to `JumpTakeoffTime` (.62) raises the body by `JumpPushRise` (20).
+    - Airborne until `JumpLandTime` (1.25) follows a parabola (`JumpGravity` 980), ending `JumpContactAbove` (22) above the landing ground, where the front hooves touch.
+    - It settles to the floor by `JumpSettleTime` (1.42).
+    - At `JumpExitTime` (1.6) the state goes to 5 at `JumpExitSpeed` (100).
+  - All these keys come from FS hoof data recorded at JumpRate 0.25.
+- **Flat waits:**
+  - `FlatOK[i]` = every sample within ±`FlatHalfLength` (75) differs by ≤ `FlatTolerance` (5), and the sample is past the landing point.
+  - When `Lead` > MaxLead, `FindFlatStop` picks the first flat sample beyond the braking distance v²/2·decel (and before WolfSpawnS − 100).
+  - The sheep brakes along sqrt(2·decel·Δ) and enters state 6 there. If the player catches up first (`WAITSEEK cancel`), the seek is dropped.
+- **Facing the player (state 6):**
+  - With hysteresis (`FaceTurnStart` 20° / `FaceTurnStop` 6°), the sheep turns in place toward the player using Walk_F_IP at `TurnWalkRate` 0.8, and plays Idle once aligned.
+  - On resume it first turns back to the path; speed is gated until it is within `ResumeAlignAngle` (30°). This gate is used only after a wait.
+  - `LookBackFraction` is no longer used.
+- **Ground:**
+  - All ground traces start from the unlifted base ground `GzBase`, so there is no feedback.
+  - In states 5/6, ground = centre + up to 25 uu of the lift toward avg(front, back). This raises the body slightly at the foot of stairs (tunnel mouth y≈1790) and cleared the one RTHIT.
+  - Pitch is forced to 0 in states ≤ 4. Before this, the drop at the sofa edge tilted the sheep about 30° nose-down while it turned.
+- **New logs:** `FLAT`, `MOVELOCK on/off`, `LOCK` (every 0.5 s: `pv`, `moved`, view `yawDelta`), `JUMP start/end`, `WAITSEEK`, `WAIT … flatDz75 flatOK`, `FACE`.
+- **PIE (DebugMode 2, set only on the PIE actor; the saved instance stays at 0):**
+  - Compile: 0 errors / 0 warnings. No Blueprint runtime errors in the final run.
+  - Lock: player `moved` 0.0 and `pv` 0 for the whole lock, even with forced movement input. Over the same time the camera view yaw swung −33° to +42°, so looking still works.
+  - Unlock happened at the start of the run.
+  - Jump: z 495 → 450, S 0 → 204.5. While planted, the back hooves stay on the sofa (world dY ≤ 0.3/frame).
+  - Front hooves on landing: world Y fixed at 201.4 for 0.15 s, Z 456–457.7 (floor + 6). Heading error at the end 0.45°.
+  - Waits: 4 waits at S 924/3056/4924/6913, all with `flatOK` and `flatDz75` ≤ 0.00001 (ground 450/450/730/730).
+  - Facing: the sheep turns about 165° in about 1.3 s; the facing error at resume is ≤ 10°.
+  - RTHIT 0/171. Checkpoints: GB_03 60.8, GBT_03 3.1, WolfSpawn 7.6.
+  - Sequence completes through WOLFDONE.
+- **v2 caveats:**
+  - The lock is tested with DebugMode forced input and view yaw. A real mouse and keyboard was not tested.
+  - `AddControllerYawInput` called from another actor has no effect in PIE, so the test drives `SetControlRotation`.
+  - Unused new variables: `JumpApex`, `JumpLandMargin` (replaced by the key arrays), `LookBackFraction`.
+  - The jump assumes a flat landing; the landing ground is traced at `JumpLandS`.
+
+### v3: hand-off to the user's WolfHunt cutscene → chase → killcam (2026-12-13, evening)
+
+- **Backup** before this change: `Saved/Backup/SheepWolfBeat_v3_20261213_162928/` (BP uasset, actor package, CLAUDE.md, pre-v3 DSL).
+- **DSL source:** `Saved/SWB_work/swb_v3_add.txt` (macro form, appended after swb_v2.txt; later definitions win).
+- **Chain (existing user systems, none of them edited):**
+  1. The sheep runs to the dark end and holds (state 8, `TickHold`) at a flat spot just before WolfSpawn, turning to face the player.
+     - With `bWolfHuntHandoff` on, the old vanish / flicker / in-BP wolf reveal no longer runs, and `eurasian_wolf…` stays hidden.
+  2. The player crosses `CutSceneWolfComing` (CrocSeq box at y −1574). It calls `BP_PlayerSequence_WolfComing.ForcePlaySequenceWithPlayer` → `WolfHunt`.
+  3. Its `StartSetupSequence` dispatcher → our `HuntStartEvt` → `HuntStart`:
+     - hides the sheep and turns its collision off; unhides BP_WolfChaser2; releases our move lock; State 15.
+     - This happens on the same frame as WolfHunt frame 381, where the dummy SpotLight/5/6 are at 0, so the swap happens in the blackout.
+  4. Its `CompleteSequence` dispatcher → `HuntDoneEvt` → `HuntDone`:
+     - snaps the wolf back to its last pose in the sequence (WolfHunt restores state, which would otherwise send it to −2775);
+     - calls `BP_ChaserBase.StartChase`, but only if the chaser has no TriggerSequence of its own.
+  5. The chase and the catch are the programmer's BP_ChaserBase: MoveToActor, catch at 450 → KillcamWolf_Chaser → LoadLatestCheckpoint.
+- **References** are found lazily from EventTick every 0.5 s, because World Partition begins BP_WolfChaser2 after us:
+  - `FindHuntRefs` takes the nearest BP_PlayerSequence to `HuntSeqPoint` and the nearest BP_ChaserBase to `ChaserPoint`, within `HuntSearchRadius` 600.
+  - Or set `HuntSeq` / `ChaserWolf` (Refs) directly.
+  - The chaser is hidden from BeginPlay until the hunt (`bHideChaserUntilHunt`).
+- **New tunables:**
+  - Wolf category: `bWolfHuntHandoff`, `bHideChaserUntilHunt`, `bStartChaseAfterHunt`, `bKeepWolfAtSeqEnd` (all true), `HuntSeqPoint`, `ChaserPoint`, `HuntSearchRadius`.
+  - Debug category: `DbgRunBackSeconds` 3.
+  - `DebugMode 3` = mode 2, then keep walking through the trigger, run back +Y after WolfHunt, and stand still to be caught.
+- **NavMesh (level change):** the chase failed with `MoveToActor failed (no path)` because the only NavMeshBoundsVolume in the level is at (41950,56900).
+  - Added `SWB_NavBounds_HouseTunnel`: a NavMeshBoundsVolume at (183000,500,850), scale (35,50,6.5), bounds x 179500–186500, y −4500–5500, z 200–1500.
+  - It is in the outliner folder `HouseGB/Gameplay/SheepWolfBeat`, and its package is `__ExternalActors__/LUCID/Level/LUCID/7/JS/S3FPN9FOYD7HADTG9RLH71`.
+  - RecastNavMesh is Dynamic, so it builds at runtime. To revert, delete this actor.
+- **Logs:**
+  - `HUNTREF` (refs found, bound), `HOLD`, `HUNT start`, `HUNTT` (wolf/player distance, chasing, caught).
+  - `HUNT done`, `HUNT wolf kept at sequence end pose`, `HUNT StartChase called`.
+  - Plus the programmer's `[WOLF]` / `[CHASER]` / `[SEQDBG]` lines.
+- **PIE (DebugMode 3 on the PIE actor):**
+  - Compile: 0 errors / 0 warnings.
+  - Refs bound at t=0.0.
+  - HUNT start on WolfHunt start: the sheep is hidden at y −2045, and the wolf appears at its sequence start (−2809).
+  - HUNT done: the wolf is kept at −2126 (not −2775); StartChase → chasing=true; the wolf moves on the new NavMesh.
+  - Caught at dist 473 about 1.4 s later → `[WOLF] Killcam start` → `KillcamFinished` → `LoadLastSave`.
+  - No Accessed None errors.
+- **v3 caveats:**
+  - WolfHunt ends with the wolf 591 from the player and `catchDistance` is 450, so a player who doesn't react is caught in about 1.4 s.
+  - The chaser's `chaseSpeed` is 280 and the player's run is 500, so a running player outpaces the wolf. Both are the programmer's or the sequence's values; tune them on BP_WolfChaser2 / WolfHunt.
+  - In PIE the checkpoint load went to VOIDROOM (the last save on this machine). A checkpoint before the house is needed if the respawn should be nearby.
+  - **Accidental resave:** the editor's "Choose Files to Save" dialog (Ctrl+Alt+Shift+S over SlateInspector) blocked MCP, then saved every dirty package:
+    - CrocSeq, BP_PlayerSequence, BP_ChaserBase, BP_WolfChaser;
+    - the actor packages of BP_WolfChaser2 (7/BR/RN7Y…) and another BP_WolfChaser (8/E1/3MC4…).
+    - These had been marked dirty only by read-only graph/sequencer inspection; nothing in them was edited. Don't use that shortcut again.
+
+### v4: hold in the light, turn anims, door align, intro sway (2026-12-13, night) — done, BP saved 18:56
+
+- **Crash history:** the editor crashed from running out of memory (`Ran out of memory ... paging file is too small`, 18:06 local, inside `write_graph_dsl`).
+- **18:31:** the editor was reopened and **every** package in Restore Packages was accepted. That wrote three autosaves into Content:
+  - `BP_SheepWolfBeat` (Auto3: the run6 graphs plus the new variables; compiles 0/0).
+  - The SWB actor package.
+  - `BP_HandHeldCamera_Pawn` (Auto1). This one was dirty only from a read, so the content is unchanged but the bytes are new.
+  - The pawn file before the crash was the 12-10 save, which was already different from git HEAD. Those exact bytes aren't backed up.
+- **Backup** before v4: `Saved/Backup/SheepWolfBeat_v4_20261213_173642/` (BP, actor package, CLAUDE.md, DSL).
+- **DSL source:** `Saved/SWB_work/swb_v4_add.txt` (macro form; read after swb_v2 + swb_v3_add). Expander template: `Saved/SWB_work/expander_v4.py`.
+- **What v4 does** (my reading of the request):
+  - Hunt hold point `HuntHoldPoint` (183500, −2050, 730), under dummy SpotLight5 where the player can see it. `ComputeEndS` uses the flat sample nearest to it.
+  - The sheep turns to face the player there. In the WolfHunt blackout the sheep is swapped for the wolf, and the wolf walks out of the dark (WolfHunt's own keys −2809 → −2126).
+  - Turn anims (`bUseTurnAnims`): Turn_L/R_IP (90°, rate ×1–1.3 for small turns) and Turn180_L/R_IP (≥ `Turn180Threshold` 120). Used in waits, in the resume turn-back, and in the final hold.
+    - Clips 8–11 in PlayClip. Yaw follows the montage u inside [`TurnYawU0`, `TurnYawU1`] with ease `TurnEase`. Assumed +yaw = right turn.
+  - Door align (`bDoorAlign`): on trigger, the player is moved to `DoorStandPoint` (181380, 3360) over `DoorAlignTime` 0.9 s with smootherstep, and yaw turns to face the sheep over `DoorLookTime` 1.1 s (pitch not driven). The sheep wakes after `DoorWakeDelay` 0.45 s.
+  - Intro sway (`bIntroCamShake`): the pawn's `SetCameraShake` = current base + `IntroShakeExtra` 0.45 while locked or aligning, faded in/out over 0.6 / 1.5 s, then restored to the base before the chase.
+- **PIE run6 (DebugMode 3) before the crash:** compile 0/0.
+  - DOOR: (181300, 3444) → (181380, 3360) in 1.14 s; camYaw 19.7 vs want 22.1.
+  - SHAKE: base 0.5 → back to 0.5 at t 6.6.
+  - HUNTREF endS 7275, hold at y −2045.6 (4.4 from the target), flat.
+  - 11 turns, all with turn anims; final heading exact; 165–180° turns used Turn180.
+  - Hunt → chase → killcam still works.
+- **Turn tuning** (from the `TS` hoof logs): `TurnYawU0` 0.04 / `TurnYawU1` 0.875 / `TurnEase` 0.2 (0 = linear yaw, 1 = smoothstep).
+  - The idle blend-out is started separately from the end of the yaw (`bTurnBlendOut`).
+- **`HoldNoWaitDist`** 700: no wait stop within 700 of the hold point, so the sheep runs straight to the hold.
+- **Hold light `L_HoldKey`** (new SpotLightComponent in the BP; Lights category):
+  - Why: at the hold the only light was L_Flicker + L_DeepDark (EstimateLux 0.036, below the 0.05 "dark" threshold).
+  - `SetupHoldLight` (called from Init) places it at `HuntHoldPoint + HoldLightOffset` (0, 245, 420) = (183500, −1805, 1150), aimed at the hold point + 50 z.
+  - Settings: Candelas, `HoldLightIntensity` 14, `HoldLightRadius` 900, cone 34/10, source radius 15, shadows on, `ColdLightColor`. All of it is set at runtime, so the instance's component values don't matter.
+  - On only while the hunt hand-off is active; `HuntStart` sets it to 0 on the WolfHunt blackout frame.
+  - EstimateLux at the hold 0.036 → 0.644 (about 37% of the sofa key at the start).
+- **PIE run8 (DebugMode 3, final):** compile 0/0, no Blueprint runtime errors.
+  - DOOR: done at (181380, 3360) in 1.13 s. camYaw 12–20° vs want 22° when the align ends; the handheld camera lag catches up afterwards.
+  - SHAKE: 0.5 → 0.95 → back to 0.5 at t 6.6 (before the chase).
+  - Waits at S 1001 / 2399 / 4261 / 5674, all flatOK. Every face/resume turn used a turn anim (Turn180 for 140–180°, Turn_L for 20°).
+  - ARRIVE at S 7275 (y −2045.6), then Turn180_R 169°. Faces the player (≤ 9.6° off) under L_HoldKey until HUNT start at t 51.1.
+  - Then HUNT done → wolf kept at −2126 → StartChase → catch → killcam.
+  - Planted-hoof slide in turns: 3.54 → 1.72 uu/frame (summed 1010 → 381); max planted step 7 uu in a low-fps frame.
+- **Saved:** only `BP_SheepWolfBeat` (18:56).
+  - The SWB actor package wasn't saved. Its L_HoldKey component was set to match the template, field by field, and new vars are at CDO values.
+  - Logs: `HOLDLIGHT`, `TURN start/end`, `TS` (per-frame hoof world positions), `DOOR`, `SHAKE`, `HOLD … lux`.
+- **v4 caveats:**
+  - Assumed turn clips: Turn_L/R = 90°, Turn180 = 180°, +yaw = right turn. The hoof data agree (slide is lowest with this mapping).
+  - The door assist turns yaw only; pitch is left to the player.
+  - Not tested with a real keyboard/mouse (DebugMode drives input).
+  - If the hold looks too bright or too dim, tune `HoldLightIntensity` / `HoldLightOffset` on the instance.
+
+### v5: scripted waits at two marked points (2026-12-15) — done, BP saved 18:55
+
+- **Backup** before v5: `Saved/Backup/SheepWolfBeat_v5_20261215_183118/` (BP, actor package, CLAUDE.md, dsl/).
+- **DSL source:** `Saved/SWB_work/swb_v5_add.txt` (macro form, read after v2 + v3_add + v4_add; later definitions win).
+- **The request:** the sheep waits only at the user's two marks.
+  - Wait 1 at `GB_TRG_ChaseEnd`; it runs on when the player reaches that trigger.
+  - Wait 2 at `SWB_TP_DetourB`; when the player reaches `GBT_TP_SheepRun_03`, it runs DetourB → `SWB_TP_Vanish`.
+- **How it works** (`bScriptedWaits`, Tuning, default true):
+  - The lead-distance waits (`MaxLeadDistance` / `ResumeDistance` / FindFlatStop) are off; `ScriptedSeek` replaces them.
+  - Wait i stops at the flat path sample nearest wait point i, plus `WaitAheadDist[i]`. The flat search covers ±16 samples.
+  - The sheep faces the player there with the v4 turn anims.
+  - **Release:** if `WaitReleaseRadius[i]` is 0, the player must be inside the release box + (20, 20, 90). Otherwise the player must be within that 2D radius and within 300 in Z.
+  - The release also fires if the player has passed the release point on the path while within `WaitPassGate` 800.
+  - On release the sheep turns back to the path at `ReleaseTurnRate` 1.35× (Turn180 clip), then runs.
+  - If the player reaches the release point before the sheep arrives, that wait is skipped (`SWAIT skip`).
+  - **Hunt hold** (v4 `TickHold` at `HuntHoldPoint`) is off in this mode. `EndS` = path end (Vanish), then TickEnd hides the sheep (`VANISH`, state 16 = idle, waiting for HuntStart).
+    - WolfHunt / chase / killcam are unchanged.
+    - L_HoldKey still lights the corridor near DetourB→hold; tune or zero `HoldLightIntensity` if unwanted.
+- **Point data — two layers:**
+  1. CDO fallback vectors (saved in the BP, always used when the instance has no ref):
+     - `WaitPointLocs` [(183500,1900,560) ChaseEnd, (183830,−720,800) DetourB]
+     - `WaitReleaseLocs` [(183500,1900,560) ChaseEnd, (183500,760,1000) GBT_TP_SheepRun_03]
+     - `WaitReleaseExtents` [(128,128,128), (0,0,0)]
+  2. Instance actor refs `WaitPoints` / `WaitReleasePoints` (Refs). When set and valid, they override per index (actor location, actor bounds).
+     - **The instance arrays are set in the editor but the SWB actor package could not be saved over MCP ("Asset does not exist")**, so they live only until the user saves the level.
+     - Either way the run is identical (run11 used only the fallback, run12 the refs; same stopS/releaseS).
+  - If a mark is moved in the level, update `WaitPointLocs` / `WaitReleaseLocs` on the BP (or set the refs and save the level).
+- **Other tunables:** `WaitAheadDist` [200, 0] (wait 1 stands 200 past the ChaseEnd centre, so the player entering the box doesn't walk into the sheep), `WaitReleaseRadius` [0, 250], `WaitPassGate` 800, `ReleaseTurnRate` 1.35. Debug: `DbgFollowScale` (DebugMode follow input scale, 1.0).
+- **Computed** (logged at Init): stopS 3200 (y 1886, floor 450) and 5850 (DetourB, floor 730); releaseS 3175 / 4325.
+- **New graphs:** ComputeScriptedWaits, TickScriptedWaits, ScriptedSeek, OnWaitResume, ResolveWaitPoint, ResolveWaitRel. Rewritten: TickRun, TickEnd, ComputeEndS, Init, StartTurnAnim, DebugDrive.
+- **Logs:** `SWAIT i` / `SWREL i` (Init), `WAITSEEK scripted`, `WAIT`, `SWREL hit` (inside/near/passed), `SWAIT resume`, `SWAIT skip|passed`.
+- **PIE run10/11** (DebugMode 3, DbgFollowScale 0.55 on the PIE actor):
+  - Compile 0/0. Exactly 2 waits, both flatOK.
+  - Wait 1 at S 3198 → `SWREL hit` inside the ChaseEnd box (player y 2035–2048) → Turn180 → resume (sheep 98–129 from the player).
+  - Wait 2 at S 5848 (DetourB) → `SWREL hit` near SheepRun_03 (player y 1007) → resume.
+  - ARRIVE at Vanish (y −3349.5) → VANISH lux 0.001, not visible → HUNT start → done → StartChase → killcam.
+  - Turn slide 0.95 uu/frame (max planted step 2.2). No BP runtime errors.
+  - RTHIT 3 is the same as v4: the box sweep touches CutSceneWolfComing's `Plane` (the sequence trigger), not a wall.
+- **v5 caveats:**
+  - Not tested with a real keyboard/mouse.
+  - With DbgFollowScale 1 (fast follow) the player can reach SheepRun_03 while the sheep is still braking for wait 2, so the wait is skipped (run9). This is the intended "player already there" rule.
+  - The wolf-reveal path (state 9) is not used in hunt mode; state 16 waits for WolfHunt.
+
+### v6: AAA wolf reveal from darkness + wait-1 release at GB_TP_SheepRun_03 (2026-12-15, evening) — done, WolfHunt saved 19:23, BP 19:25
+
+- **Backup** before v6: `Saved/Backup/SheepWolfBeat_v6_20261215_191329/`.
+  - Contains BP, **WolfHunt.uasset**, CLAUDE.md, and dsl/.
+  - `WolfHunt_original_keys.json` holds every WolfHunt key and range changed below.
+- **DSL source:** `Saved/SWB_work/swb_v6_add.txt` (read after v2..v5).
+- **Wait-1 release (user request):**
+  - The sheep still waits at GB_TRG_ChaseEnd (+200 ahead).
+  - It is released when the player is within 250 (2D) of **GB_TP_SheepRun_03** (183500, 3400, 500; TargetPoint `…1149807506`), or has passed it on the path within 800. releaseS = 1725.
+  - If the player reaches GB_03 before the sheep stops, the wait is skipped.
+  - Wait 2 is unchanged (DetourB, released at GBT_TP_SheepRun_03).
+  - CDO: `WaitReleaseLocs[0]` = (183500, 3400, 500), `WaitReleaseExtents[0]` = 0, `WaitReleaseRadius` = [250, 250].
+- **Refs vs CDO locations (new):**
+  - An instance actor ref in `WaitPoints` / `WaitReleasePoints` is used only if it is within `WaitRefTolerance` (400, 2D) of the CDO location for that index. Otherwise the CDO point is used and `SWAIT|SWREL ref mismatch` is logged.
+  - Why: the SWB actor package was saved at 19:02 (by the user) with v5 refs (release 0 = ChaseEnd), and MCP still can't save it.
+  - **The CDO vectors are the source of truth;** move them if a mark moves.
+- **Wolf reveal: the WolfHunt sequence was edited** (`/Game/Fab/Spider_V3/WolfHunt`, 60 fps, playback 381–859):
+  - **Light intensity tracks** (linear keys, cd). All sections are now **KeepState**, so the lights stay as left after the cutscene and don't pop back to 1000.
+
+    | Light | Position | Keys (frame:cd) |
+    |---|---|---|
+    | SpotLight6 (far) | y −2510 | 381:1000, 392:1000, 394:120, 397:850, 401:60, 404:700, 409:0 |
+    | SpotLight5 (mid, wolf end) | y −2068 | 381:1000, 412:1000, 414:150, 418:900, 423:0, 427:500, 431:0; then return 610:0, 612:90, 615:0, 628:0, 630:160, 634:40, 640:220, 646:120, 660:300 |
+    | SpotLight (near camera) | y −1395 | 381:1000, 436:1000, 438:200, 441:950, 446:80, 452:650, 455:0 |
+
+    - Original: all three 381:0 → 390:1000 (a 0.15 s blink), project-default completion.
+  - **BP_WolfChaser2 Location.Y:** 381:−2809 (linear), 530:−2809, 732:−2126 (auto). Original: 381:−2809 → 583:−2126.
+  - **Walk section** (walk_A1 ×0.6): 381–588 → **530–737**, ease-in 20 frames (8000 ticks).
+  - **Howl section** (idle_B_howling ×0.5): 538–859 → **687–859** (its weight fade at 838–858 is unchanged).
+  - **Player VO** `P_Fuck_Cue` audio section: 416–793 → **515–892**, after the growl.
+  - Not touched: the camera, the player body, other audio, the playback range.
+- **BP side** (`bDarkReveal`, Wolf category, default true; false = old behaviour, instant unhide at HuntStart):
+  - `RevealSetup` (at HuntStart):
+    - Finds the three SpotLights within 300 of `RevealLightLocs` [near, mid, far] → `RevealLights`.
+    - Places `L_WolfRim` at `HuntRimLoc` (183560, −2600, 1300), aimed at `HuntRimAim` (183503, −2126, 880): Candelas, radius 1100, cone 28/8, cold colour.
+    - Attaches `WolfEyeL/R` (glow 0, hidden) to the chaser's CharacterMesh0 bones `Head_Eyeball_L/R`. The mesh is eurasian_wolf ×4, the same skeleton as the BP eyes.
+  - `RevealTick` (every frame in state 15):
+    - Until dark, L_HoldKey / L_Flicker / L_DeepDark and the DimLights within `HuntDarkRadius` 1400 of the aim follow the near light (k = I/1000).
+    - **The wolf is unhidden only when all three lights < `RevealDarkBelow` (1 cd) and `LuxAtWolf` < `RevealLuxMax` (0.05).** Fallback: `RevealFallbackTime` 3.5 s.
+    - The eyes fade in after `WolfEyeDelay` 0.35 s over `WolfEyeFadeTime` 1.1 s (smoothstep × `WolfEyeGlow` 40). Growl (`GrowlSound`, `GrowlVolume`) after `WolfGrowlDelay` 0.9 s.
+    - Rim = `HuntRimIntensity` 60 × (mid light / `RevealReturnRef` 300). It fades out over `HuntRimFadeOut` 1.2 s after HuntDone. The eyes stay on during the chase.
+  - `LuxAtWolf` / `LuxAdd`: the same estimate as EstimateLux (no cone), at the wolf + 60 z. Includes BP lights, DimLights and RevealLights.
+  - Logs: `REVEAL light/setup/dark/wolf shown/eyes on/growl`, `RVL` (every 0.1 s for 14 s: the three intensities, eyes, rim, luxAtWolf, wolf pos).
+- **PIE run13** (DebugMode 3, DbgFollowScale 0.55 on the PIE actor):
+  - Compile 0/0. Wait 1 released by GB_03 (player y 3389, sheep 1536 away) → resume; wait 2 OK.
+  - HUNT start t0. Lights die: far 0.24–0.5 s, mid by 0.9 s, near by 1.26 s.
+  - **REVEAL wolf shown at 1.26 s with lights 0 0 0 and luxAtWolf 0.0**, at (183503, −2809). It was hidden before that while the lights were on (lux 14.2 at t0).
+  - Eyes 1.62–2.76 s, growl 2.16 s. The walk starts at about 2.5 s.
+  - The mid light flickers from 4.16 s and settles at 300 by 4.7 s, while the wolf is at y −2474 → −2315 (lux 2.7 → 6.8). Rim 0 → 60. The wolf stops at −2126 at 5.86 s.
+  - Done at 7.96 s → wolf kept at −2126 → StartChase → killcam. No BP errors.
+  - The only warnings were `BP_WaterSim_V2_Local` divide-by-zero (not ours).
+- **v6 caveats:**
+  - The reveal was verified by logs and the lux estimate (cone ignored, GI and auto-exposure not modelled). Not checked by eye.
+  - Exposure is bounded by PP_DarkZone (0.5–3.0).
+  - Not tested with a real keyboard. The howl timing and the VO shift are by design, not measured.
+  - Revert the sequence: copy `WolfHunt.uasset` back from the backup with the editor closed, or re-key from `WolfHunt_original_keys.json`.
+
+### v7: wait-2 release moved to GBT_TP_SheepRun_04 (2026-12-15, night) — done, BP saved 19:44
+
+- **Backup** before v7: `Saved/Backup/SheepWolfBeat_v7_20261215_193253/` (BP and CLAUDE.md).
+- **DSL source:** `Saved/SWB_work/swb_v7_add.txt` (only `TickScriptedWaits`; read after v2..v6).
+- **The request:** the sheep still waits at SWB_TP_DetourB, but it runs off only when the player reaches **GBT_TP_SheepRun_04** (183500, 450, 780; TargetPoint `…1429957650`, the floor below the 220 uu drop). Before this it was GBT_TP_SheepRun_03 (the upper platform).
+- **Changes:**
+  - CDO `WaitReleaseLocs[1]` = (183500, 450, 780). releaseS 4325 → 4625.
+  - New `WaitReleaseMaxDz` (Tuning, 100): the player must be within this height of the release point for "near" and "passed" (it was a hardcoded 300, which let GBT_04 fire while the player still stood on the platform 260 above it).
+  - `WaitRefTolerance` 400 → 150, because GBT_03 is only 310 from GBT_04. The stale saved ref (GBT_03) is now rejected with `SWREL ref mismatch idx=1`.
+  - Instance `WaitReleasePoints` set to [GB_03, GBT_04] in the editor (unsaved; the CDO fallback gives the same result either way).
+  - `SWREL hit` now logs `dz`.
+- **PIE (DebugMode 3, DbgFollowScale 0.55):**
+  - Compile 0/0. Stale-ref check: mismatch logged, GBT_04 used.
+  - run14 (Dz 300): wait 2 released at player y 699, z 1040, still on the platform → too early, hence `WaitReleaseMaxDz`.
+  - run16 (Dz 100): wait 1 released at GB_03 as before. Wait 2 released as the player dropped down to GBT_04 (y 619, z 879, dz 99), sheep 1298 away → Turn180 → run → ARRIVE → VANISH → HUNT → dark reveal (lights 0 0 0, lux 0) → StartChase → killcam. No BP errors.
+- **v7 caveats:** not tested with a real keyboard. If the release should fire only once the player has landed, lower `WaitReleaseMaxDz` to about 60.
