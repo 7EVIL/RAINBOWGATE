@@ -141,6 +141,125 @@ Method: Blueprint only, edited over MCP (`BlueprintTools.write_graph_dsl` + `Obj
   - PIE: calls at +3.6 s, then 26.1 / 22.4 / 25.7 / 18.2 s apart (was ~6 s).
   - **DSL gotcha:** `Audio|Components|Audio|FadeIn/FadeOut` resolve to SynthComponent in write_graph_dsl. VoiceFadeInNow / VoiceStop were built with `create_node` + `declaring_class /Script/Engine.AudioComponent` + `connect_pins`; don't rewrite them with write_graph_dsl.
 
+### Natural turning (2026-12-19) — BP saved
+
+- **Backup** before this change: `Saved/Backup/BP_WhaleCutscene_Turn_20261219/` (BP uasset, CLAUDE.md, `dsl/` = ApplyWhaleCenterPose, RuntimeClearance, StartCutscene). DSL source: `Saved/SWB_work/whale_turn_v1.txt`.
+- **Problem (user video, 12-18):** the body turned "stiff, like a car" at the overhead roll-over and the nose-down at ~10 s. The old rotation lerped (speed 4) to the spline tangent at the centre, so it copied the path's uneven curvature: the rate went 1 → 31 → 62 → 17 → 57 °/s in pulses (max ang. accel ~170–230 °/s²), and bank was capped at 4°.
+- **New `NaturalTurn`** (called from `ApplyWhaleCenterPose` when `bNaturalTurn`, in state 1, and in state 3 when `bNaturalTurnLoop`; the path itself is unchanged):
+  - Target direction = chord from tail to head along the path: P(U + lead + `TurnBodyHalf`) − P(U + lead − TurnBodyHalf), lead = `TurnLeadTime` × speed. U is a unified distance (intro, then loop past the join, `NatU`/`NatPrevLoop`), so the chord runs smoothly across the join. Helper `PathPointAt` (NatQ → NatP).
+  - The body direction `NatFwd` is turned by a critically damped angular spring (`TurnOmega` 2.5, `TurnDamping` 1, caps `TurnMaxRate` 45 °/s, `TurnMaxAccel` 90 °/s²); angular velocity `NatW` has no roll component.
+  - Bank = turn rate about the body up axis × `TurnBankGain` 0.35, clamped ±`TurnBankMax` 15, eased with `TurnBankSmooth` 3.
+  - Off: `bNaturalTurn` false = old lerp (`WhaleRotSmoothSpeed` / `LoopRotSmoothSpeed`).
+- Offline design: `natsim.py` (scratchpad, not kept) replays the logged path; the chosen values cut max rate 65 → 37 °/s and head/tail off-path 507 → 342 uu in the intro.
+- **PIE (DebugMoveTest 1):** rate rises smoothly 9 → 17 → 34–37 (overhead roll-over) → 25 → 17 °/s, max ang. accel 29 °/s² (0.2 s avg; was 170), no stop/spike, join 22 → 21 °/s. Pitch peaks +60 / −36 (was +63 / −43: the body now lies along the chord). Bank −6…+9°.
+  - `RuntimeClearance` now sweeps intro + loop: 1169 boxes, 0 hits, gap ≥ 200. CAM end 13.6 s, unlock OK, no BP errors.
+- Log: `[LUCID] TURN t= st= roll= rate= turn= pitch=` (when `bLogFrames`).
+
+### Smooth cutscene start (2026-12-19) — BP saved
+
+- **Backup:** `Saved/Backup/BP_WhaleCutscene_CamStart_20261219/` (BP uasset, CLAUDE.md, `dsl/` = UpdateCamera, PostTick, LockPlayer, EnforceLock). DSL source of the new graph: `Saved/SWB_work/whale_camstart_v1.txt`.
+- **Problem:** on entering the trigger the player stopped dead, the view froze for `CamHoldEnd` 0.8 s, then started turning.
+- **Fix:**
+  - `CamHoldEnd` 0.8 → **0**: the camera turns toward the whale from the first frame.
+  - Ease-in: in `UpdateCamera` the camera's angular accel = `CamMaxAccel` × smoothstep(CamElapsed / `CamStartEase` 0.6), with a floor of 0.1, so the turn starts gently instead of with a step in acceleration.
+  - New `LockGlide` (first in PostTick): while unlocked it stores the pawn's horizontal velocity (`GlideV`). For `LockGlideTime` 0.5 s after the lock it moves the pawn by GlideV·(1−u)² (swept), so the player slows to a stop instead of halting (≈ v·T/3, 35 uu at walk speed).
+  - **DSL gotchas found while doing this:**
+    - read_graph_dsl prints `(CallFunction|UpdateCamera)` in PostTick as `(Class|HorrorEngine|UpdateCamera)`, and `EndCutscene` as `(Default|EndCutscene)` (which resolves to Cutscene_Manager).
+    - Write `CallFunction|…` instead, and replace `Math|Vector|vector±*vector` with `+ - *` and `FInterpTo_Constant` with `FInterptoConstant` before writing back.
+    - Bool getters read back as `(|GetbX)`; write them as `Variables|<Category>|GetX`.
+- **PIE (DebugMoveTest 2, walking into the trigger):** cam rate 0.4 → 2.7 → 12.6 → 29 → 47 → 60 °/s over 0–1.0 s, then eases back to ~7 °/s by 1.8 s and follows the whale. Player glided 35 uu. CAM end 13.65 s, unlock OK, no BP errors.
+
+### Sound first → look → slow grand rise (2026-12-19) — BP + ATT_Whale_Call saved
+
+- **Backup:** `Saved/Backup/BP_WhaleCutscene_Reveal_20261219/` (BP uasset, CLAUDE.md, `whale_feel_v1_before.txt`).
+- **Request:** hear the whale first, have the player look toward the sound, then see the whale rise up grandly. The rise still felt unnatural.
+- **Sequence now** (times from the trigger):
+
+  | Time | What happens |
+  |---|---|
+  | 0.15 s | First call (`VoiceFirstDelay` 0.15, call 3) |
+  | 0.45 s | Camera starts turning toward the whale/sound (`CamHoldEnd` 0.45, `CamStartEase` 1.0); on it by ~1.8 s |
+  | 0–2.5 s | Whale lurks deep, creeping at 70 |
+  | 2.5–10.5 s | Slow smoothstep rise to a 1041 peak |
+  | 10.8 s | Overhead pass |
+  | → 16.7 s | Glides down to 874 (= `LoopSpeed`), then joins the loop |
+
+  - Max accel 182 uu/s² (was 242), peak 1041 (was 1143). Intro is 16.7 s (was 12).
+- **New keys:**
+  - `IntroShotTimes` [0..16 step 1, 16.714].
+  - `IntroShotDistFrac` [0,.00667,.01335,.0202,.03112,.05244,.0885,.14148,.21136,.29599,.39103,.49008,.58787,.68199,.77147,.85694,.94045,1].
+  - Designer: scratchpad `design2.py` (args Tp=2.5, v0=70, R=8; overhead D/L 0.47033 kept).
+- **Overhead-relative timings shifted +4.5 s:**
+
+  | Variable | Old | New |
+  |---|---|---|
+  | `FOVInStart` | 4 | 8.5 |
+  | `FOVOutStart` | 7.4 | 11.9 |
+  | `ShakeStartTime` | 4.5 | 9.0 |
+  | `MouthOpenTime` | 2 | 6.5 |
+  | `MouthCloseTime` | 6.8 | 11.3 |
+  | `CamReturnStart` | 11 | 15.7 |
+  | `CamEnd` | 16 | 20.7 |
+
+- **3D whale calls:**
+  - New `ATT_Whale_Call` (`/Game/LUCID/Aquarium`, duplicated from ATT_SWB_Room): spatialize on, distance attenuation and LPF off, stereo spread 600, reverb 2000–12000. Volume by distance is still the BP's `VoiceFadeNear/Far`.
+  - New BP var `WhaleCallAttenuation` (Refs) is passed to SpawnSoundAttached in `PlayVoiceCall`, so the call comes from the whale's direction.
+- **PIE (DebugMoveTest 2):**
+  - Call at 0.15 s. Camera 0.5 → 52 °/s at 1.5 s → on the whale (off-axis 4°) by 2 s.
+  - Speed 70 until 2.5 s, then 87/154/285/456/638/807/941/1015/1045 every 0.5–1 s. Whale z peak +1385 above the player at 11.0 s.
+  - Intro done 16.72 s, join 874.7. CAM end 18.35 s, unlock OK.
+  - RTCLEAR intro+loop 1159 boxes, 0 hits. Calls ~20–25 s apart. No BP errors.
+
+### Second whale call when the whale is seen rising (2026-12-19) — BP saved
+
+- **Backup:** `Saved/Backup/BP_WhaleCutscene_RevealCall_20261219/` (BP uasset, CLAUDE.md, `whale_feel_v1_before.txt`).
+- **Request:** the user confirmed the "sound first" opening, and wanted another call when the player sees the whale rising.
+- **How it works:**
+  - `VoiceTick` plays call `VoiceRevealCall` (6, the big 5.6 s call) at `VoiceRevealTime` 8.0 s after the cutscene start, once (`bVoiceRevealDone`). Volume is × `VoiceRevealVolMul` 1.5 via runtime `VoiceVolMul` (reset to 1 after; also reset in `StartWhaleVoice`).
+  - If a call is still playing, it is faded out first. The random schedule restarts after it (len + 14–24 s).
+  - Off: `bVoiceRevealCallOn` false.
+- **PIE:** calls at 0.15 s (call 3) and 8.0 s (reveal; the whale crosses player height at 8.5 s, overhead at 10.8 s, the call runs to 13.6 s). The next random call came 24.7 s later. No BP errors.
+- `VoiceVolMul` is not instance-editable (set_properties on the instance fails); it is initialised in StartWhaleVoice instead.
+
+### Camera searches for the sound + handheld sway (2026-12-19) — BP saved
+
+- **Backup:** `Saved/Backup/BP_WhaleCutscene_CamSearch_20261219/` (BP uasset, CLAUDE.md, `dsl/UpdateCamera.txt`). DSL source of the new graph: `Saved/SWB_work/whale_camsearch_v1.txt`.
+- **Request:** while the first call plays the camera sat still. The user wanted it to look left/right a little as if searching for the sound, come back, then turn left to find the whale, with a slight natural sway.
+- **New `CamSearch`** (PostTick, before UpdateCamera):
+  - `CamSearchRot` = StartRot + right glance `CamSearchRightYaw` 18 (sin² bump `CamSearchT0` 0.35 → `CamSearchMid` 1.6, pitch +`CamSearchPitchAmp` 3), then left glance −`CamSearchLeftYaw` 12 (Mid → `CamSearchT1` 2.9, pitch −1.5), centre until `CamSearchEnd` 3.1. After that the target is the whale (old logic).
+  - Sway: `CamSwayY/P` = `CamSwayAmp` 0.8° × (sum of 2 sines, 0.21/0.47 Hz yaw, 0.33/0.71 Hz pitch ×0.7). It fades in over 0.8 s and out over 1.5 s from `CamReturnStart`, so the end pose is exact.
+- **UpdateCamera patches:** the target selects CamSearchRot while `bCamSearchOn` and CamElapsed < CamSearchEnd; CamOut adds CamSwayP/Y. Also `CamHoldEnd` 0, `CamStartEase` 0.4.
+- **PIE** (with 14/9; the follower lag gives ~70% of the keyed angle, hence 18/12 now):
+  - Camera yaw +10° at 1.2 s → −6° at 2.4 s → −2.6° at 3.0 s, then a decisive left turn at up to 59 °/s, on the whale by 4.4 s (off-axis ~3°).
+  - CAM end 18.38 s, max cam rate 60.2, no BP errors.
+- Off: `bCamSearchOn` false / `CamSwayAmp` 0.
+
+### Search shot cut, immediate turn + immediate rise (2026-12-19) — BP saved
+
+- **Backup:** `Saved/Backup/BP_WhaleCutscene_NoSearch_20261219/` (BP uasset, CLAUDE.md).
+- **Request:** drop the look-around shot. On entering, turn left to the whale right away, and the whale rises right away.
+- **Values:**
+  - `bCamSearchOn` false (graph kept), `CamHoldEnd` 0, `CamStartEase` 0.4. The sway (`CamSwayAmp` 0.8) stays.
+  - The 2.5 s lurk is removed. Rise from 120 uu/s at t=0, smoothstep to a 1035 peak at 8 s, overhead 8.3 s, glide to 874 by 13.2 s, join at 14.23 s (`design2.py 0 120 8`).
+  - `IntroShotTimes` [0..14, 14.228]; `IntroShotDistFrac` [0,.01272,.03243,.06423,.11122,.1744,.25275,.34321,.44067,.53895,.63469,.72625,.81344,.89761,.98095,1].
+  - Overhead-relative timings −2.5 s:
+
+    | Variable | Old | New |
+    |---|---|---|
+    | `FOVInStart` | 8.5 | 6.0 |
+    | `FOVOutStart` | 11.9 | 9.4 |
+    | `ShakeStartTime` | 9.0 | 6.5 |
+    | `MouthOpenTime` | 6.5 | 4.0 |
+    | `MouthCloseTime` | 11.3 | 8.8 |
+    | `CamReturnStart` | 15.7 | 13.2 |
+    | `CamEnd` | 20.7 | 18.2 |
+    | `VoiceRevealTime` | 8.0 | 5.5 |
+
+- **PIE:**
+  - First call at 0.15 s. The camera turns left at once: rate 19 → 56 → 60 °/s at 0.4–1.0 s, on the whale (off-axis 1.3°) at 1.4 s.
+  - Whale speed 129 → 258 (2 s) → 569 (4 s) → 880 (6 s, at player height) → 1029 (8 s); z peak +1332 at 8 s.
+  - Reveal call at 5.5 s. Intro done 14.25 s (join 876). CAM end 15.83 s, unlock OK, no BP errors.
+
 ### Assumptions and caveats
 
 - The ceiling is taken to be the water surface (z 9306), and the whale is not checked above it.
