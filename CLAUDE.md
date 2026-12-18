@@ -535,3 +535,130 @@ Method: Blueprint only, edited over MCP. The whale cutscene was not touched. Sin
   - run14 (Dz 300): wait 2 released at player y 699, z 1040, still on the platform → too early, hence `WaitReleaseMaxDz`.
   - run16 (Dz 100): wait 1 released at GB_03 as before. Wait 2 released as the player dropped down to GBT_04 (y 619, z 879, dz 99), sheep 1298 away → Turn180 → run → ARRIVE → VANISH → HUNT → dark reveal (lights 0 0 0, lux 0) → StartChase → killcam. No BP errors.
 - **v7 caveats:** not tested with a real keyboard. If the release should fire only once the player has landed, lower `WaitReleaseMaxDz` to about 60.
+
+### v8: liminal set (ideas 1+2+3+4+5+6+8) + wolf size restore (2026-12-16) — done, BP saved 16:5x (WolfHunt/audio saved by the user 16:31)
+
+- **Backup** before v8: `Saved/Backup/SheepWolfBeat_v8_20261216_152121/` (BP, WolfHunt.uasset, CLAUDE.md, dsl/).
+  - `WolfHunt_v7_state.json` there holds every WolfHunt key, range and active flag changed below.
+- **DSL source:** `Saved/SWB_work/swb_v8_add.txt` (read after v2..v7).
+- **Sounds (synthesized, no music):** `Saved/SWB_work/liminal_synth.cs` → wavs in `Saved/SWB_work/audio_src/` → auto-imported to `/Game/LUCID/HouseGB/SheepWolfBeat/Audio/`:
+  - `S_SWB_FluoHum` (4 s loop, bLooping, PlayWhenSilent), `S_SWB_RelayOff`, `S_SWB_LightOn`, `S_SWB_Hoof_01..04`, `S_SWB_BreathBehind`, `S_SWB_Claws` (unused).
+  - Attenuation: `ATT_SWB_Hum` (inner 120, falloff 1300, linear) and `ATT_SWB_Room` (inner 150, falloff 3000, natural) — duplicates of HorrorEngine ATT_General.
+  - Swap any of them via the `SheepWolf|Liminal` variables (`LimHumSound`, `LimRelaySound`, `LimLightOnSound`, `LimHoofSounds`, `LimBreathSound`).
+- **WolfHunt re-key** (frames, 60 fps, t = (f−381)/60):
+  - Lights (constant keys, KeepState): C/SpotLight6 381:1000 → 417:0, 759:300 762:30 764:300, 837:0. B/SpotLight5 381:1000 → 453:0, 891:220 894:25 896:220, 951:0, 993:300 996:40 998:300 (stays). A/SpotLight 381:1000 → 489:0.
+  - Wolf Location.Y (constant): 381:−2809, 861:−2400, 969:−2126 — it only moves while all lights are 0.
+  - Walk section deactivated (bIsActive false; wolf idles via ABP). Howl 1053–1225 (weight keys 1204:1 → 1224:0). VO P_Fuck_Cue 789–1166. Playback 381–1225. Visibility section 0–1300.
+  - **Muted for silence (bIsActive false, reversible):** master audio `_5` (Slow_Cinematic_Horror_Build_Up), `_1` (Spider_Scene_Cue), and SFX_Spider_Monster_03 binding section. Jacket foley kept. Re-enable with set_properties `bIsActive true` on those sections.
+- **BP (bLiminal, default true):**
+  1. Edge look: wait index 2 at (183500, −2750, 730) (`WaitPointLocs[2]`), min hold `WaitMinHold[2]` 2.6 s; released by player within 1650 (dz ≤ 100) or by HuntStart. Then walks at `LimExitSpeed` 90 (walk clip).
+     - Hooves every stride (48 walk / 85 run) from wait 2 on. While walking out, the sheep is hidden when EstimateLux < VanishLuxThreshold **and** > `LimSwallowDist` 450 from every RevealLight (EstimateLux ignores the dummy spotlights), or at full dark after HuntStart; then `LimHoofGhostSteps` 3 ghost hooves continue along its heading and stop.
+  2. Hum: 3 looping hums at RevealLightLocs from wait-2 release; cut (StopDelayed 0.06) at HuntStart.
+  3. Relay clicks: RelayOff when a RevealLight drops > 50 → < 1, LightOn when it rises < 1 → > 50 (`LimClicks`, from RevealTick).
+  4. Dead silence: eyes off (`bLimEyes` false), growl at `LimGrowlTime` 10.6 s after HuntStart.
+  5. Wolf seen only still: logs `LIM wolf moved in dark` / `LIM MOVELIT` (must be 0).
+  6. Behind lights: from `LimBehindStart` 2.9 s, DimLights outside `HuntDarkRadius` of the aim and within `LimBehindMaxDist` of the player drop to × `LimBehindMult` 0.35 with a relay click, spreading at `LimBehindSpeed` 2500 uu/s.
+  8. Breath: `S_SWB_BreathBehind` at 3.0 s, 180 behind the camera, 40 below.
+- **Wolf size restore:** the chaser was ×4 on 12-15 (eye z ≈ 1015) but ×1 on 12-16 (eye z ≈ 803). The placed BP_WolfChaser2 has no scale override any more (lost around the 12-15 20:00 merge that replaced BP_WolfChaser with the teammate's version).
+  - Fix without touching others' assets: `ApplyChaserScale` sets the chaser CharacterMesh0 RelativeScale3D to `ChaserMeshScale` (Wolf category, 4; 0 = leave as is) once refs bind. Log `WOLFSCALE`.
+- **Logs:** `LIM hum start/stop`, `LIM click on/off i=`, `LIM swallowed`, `LIM sheep hidden`, `LIM hoof ghost`, `LIM behind off`, `LIM breath`, `LIM wolf moved in dark`, `LIM MOVELIT`, `LIM WSZ` (chaser mesh bounds every 0.25 s from HuntStart), `WOLFSCALE`.
+- **PIE (DebugMode 3, DbgFollowScale 0.55):** compile 0/0, no SWB warnings/errors.
+  - Waits 0/1 as v7; wait 2 held 12.1 s, walked out, swallowed at lux 0.016 / lampDist 450 (y −2884), 3 ghost hooves.
+  - HuntStart: hum stop; clicks off far 0.63 s, mid 1.22 s, near 1.82 s → wolf shown in full dark (lux 0); breath 3.0 s; behind lights 3.2–4.9 s.
+  - Light-on beats at 6.3 (wolf −2809), 8.5 (−2400), 10.2 (−2126); wolf moved only in the dark (2 moves, 0 MOVELIT). Growl 10.6. Done 14.07 s → StartChase → killcam → LoadLastSave.
+  - WOLFSCALE 1 → 4; eye z 1013.7 (same as 12-15). Mesh bounds ext ≈ (263, 441, 404).
+- **v8 caveats:** sounds are synthetic and not checked by ear; visuals not checked by eye. Not tested with a real keyboard. The instance overrides of `ChaserMeshScale` etc. need a level save by the user to persist (CDO values already work).
+
+### v9: giant-wolf gait fix, head-straight idle, ridge stalk → chase → cliff jump → wolf vanish (2026-12-16/17) — BP saved
+
+- **Backup** before v9: `Saved/Backup/SheepWolfBeat_v9_20261216_181410/` (BP, CLAUDE.md, dsl/).
+- **DSL source:** `Saved/SWB_work/swb_v9_add.txt` (read after v2..v8). Clip measurements: `Saved/SWB_work/v9_measurements.md` (raw `probe_wg*.txt`).
+- **Crash history:** the editor died twice (12-16 OOM inside `write_graph_dsl` of DebugDrive; 12-17 GPU "D3D Device Removed", VRAM 6.8/7.1 GB with an anim editor tab open). The BP was rebuilt from autosave + source; DebugDrive is no longer rewritten (new `DebugRidge` / `GaitProbe` gated from TickBeat).
+- **Why the wolf looked like it sprinted:** BS_WolfChaser_Locomotion (teammate's) is tuned for a ×1 wolf (gallop at 280); the chaser mesh is ×4.
+  - Measured planted-paw speed at rate 1 (×1 → ×4): walk_A1 65 → 260, trot_A1 125 → 500, canter_A1 368 → 1470, gallop_A2 592 → 2370.
+  - So at player run speed (500) the giant wolf trots at rate 1.
+- **Head turned in idle:** every idle clip holds the head sideways (idle_A1 27°, idle_B1 17° the other way, others swing). Walk/trot/canter/gallop are straight (±5°).
+  - `WolfHeadFix` (every frame after HuntStart, `bWolfHeadFix`): measures head yaw from the `Head_Eyeball_L/R` bones vs the mesh, and while the wolf is standing (hunt, or speed < 40) turns the chaser **mesh component's** RelativeRotation yaw by −headYaw (smoothed `WolfHeadFixSpeed` 2/s, max `WolfHeadFixMax` 35°), so the face points along the actor's facing. Moving → offset returns to 0. Runtime only; no asset edited.
+  - Idle clip is now `idle_B1` (smaller twist; matches idle_B_howling and walk_B_end).
+- **Ridge chase (`bRidgeChase`, replaces BP_ChaserBase.StartChase after WolfHunt):** the wolf is driven by SWB (CMC DisableMovement, `SetActorLocationAndRotation` along the trail of positions the player actually ran; no NavMesh needed; ground traced with GroundAt, pitch from front/back probes).
+  - Gait: `RdGait` picks walk/trot/canter/gallop from speed (thresholds = √(refA·refB)·scale, ±8% hysteresis) with rate = speed/(ref·scale) clamped `WolfRateMin` 0.45…`WolfRateMax` 1.6. Refs `WolfRefWalk/Trot/Canter/Gallop` 65/125/368/592 (×1 values; scale from `ChaserMeshScale`).
+  - Phase 1 **stalk:** keeps `StalkGap` 1100 behind (walk/trot only, max 650); if the player stands still > `StalkCreepDelay` 4 s it creeps in at 260 and can catch.
+  - After the player has covered `RidgeChaseStartTrail` 3000: phase 2 brakes, then **roar** (idle_B_howling ×`RoarRate` + growl) for `RoarTime`, then phase 3 **chase**: rubber-band to `ChaseGap` 800 (min 350, max 1250, trot floor), a surge to 560 every ~5–7 s, teammate's ChaseFXStart/UpdateChaseFX/Stop (chase music/breath). Catch at `WolfCatchDist` 520 → `BPChaserBase.Caught` → their killcam → checkpoint.
+  - **Cliff jump** uses the team's CloudRidge marks (positions copied into CDO vectors): entering `CL_TRG_JumpCutscene` box (`RidgeJumpTrigLoc/Ext`) → player movement off, run-up to `CL_TP_JumpTakeoff`, arc (apex 230, 0.95 s) to `CL_TP_JumpLand`, land dip, walk to `CL_TP_PlayerAfterJump`, look back. The wolf skids (gallop_A_end) to `CL_TP_WolfHowl` at the edge, howls (Wolf_Howling_Cue), view blends to `CL_CAM_WolfHowl`; then a black blink (0.15 s out, 0.35 hold) — the wolf is hidden/collision off — view returns, fade in, player free.
+- **Debug:** `bDbgGaitProbe` (teleport + play `DbgProbeAnims` clip by clip, logs `WG` bone offsets), `bDbgRidge` (after HuntDone drive the player along `DbgRidgeRoute` at `DbgRidgeRunSpeed` 500 — the pawn's plain walk is 200). Logs: `RDSTART`, `RDPHASE brake/roar/chase`, `RD` (0.25 s), `RDANIM`, `RDCATCH`, `RDJ start/takeoff/land/lookback/blink out/done`, `RDW skid/at edge`, `RDGONE`, `HEADFIX`.
+- **PIE (DebugMode 3 + bDbgRidge, run at 500):** compile 0/0, no SWB runtime errors.
+  - HEADFIX: hunt idle raw −27.5° → mesh offset +27.5°, face-to-player error 1–2° (was 27°). Stalk idle_B1 → offset −14…−16°.
+  - Stalk gap 591–1101 (walk/trot); chase gap 607–1701, mostly trot at rate 0.45–1.4, canter on surges; no catch at 500.
+  - Jump at t 34.7 s of the ridge; wolf at edge 1.7 from the mark; RDGONE; player freed at CL_TP_PlayerAfterJump.
+  - Walking player (200) was caught ~4 s into the chase (intended: the player must run).
+- **v9 caveats:** not checked by eye or ear; not tested with a real keyboard. Sounds are reused (howl, growl, jump/land voice). Only `CL_TRG_JumpCutscene` is used from the team's triggers; their other CL_ triggers have no logic. SWB/chaser are spatially loaded — they stayed loaded across the ridge in PIE. The trot→canter band 800–926 plays trot slightly fast.
+- **v9b (2026-12-17, evening): smooth chase, head fix off.**
+  - The user fixed `idle_A1` in the animation itself (head now −3°). `bWolfHeadFix` = false (code kept), `AnimWolfIdle` = idle_A1 again. idle_B1 / the howl clips still hold the head turned (−17° / rest pose).
+  - **Why it stuttered and slid:** the wolf's position was snapped onto the player's 40 uu trail polyline every frame while the body yaw turned separately (rate-limited), so it crabbed sideways at corners; speed chased a jittery player-speed estimate (gain 1.5), and gaits flipped back and forth.
+  - `RdMoveWolf` is now a steering model: a carrot advances along the trail at the wolf's speed (`RdWS` / `RdRefPos`); the wolf turns toward the trail point `WolfLookAhead` 450 ahead (proportional `WolfTurnGain` 5, capped by `WolfTurnRate` and lateral accel `WolfMaxLatAccel` 1800) and **moves along its own heading**, with a small pull to the carrot (`WolfTrackGain` 1.5). Target speed is low-passed (`WolfSpeedSmooth` 1.5/s; skipped in the jump phase); player-speed estimate `WolfPSpdSmooth` 2/s; `ChaseGain` 0.9.
+  - Gait: minimum `WolfGaitMinTime` 0.8 s per gait (except to/from idle); play rate eased with `WolfRateSmooth` 5 (set directly on a new clip). `WolfRefTrot` 135 (front paws 493, hind 586 in place → compromise).
+  - Edge: the last stretch goes straight at `CL_TP_WolfHowl` with braking from the real distance (it used to orbit and overshoot); the jump sequence no longer waits forever for the wolf (falls back after lookback + stare + 4 s).
+  - Catch now also needs the trail gap < `WolfCatchDist` + 150 (switchbacks made the straight-line distance < 520 while the wolf was 580 behind on the path). `ChaseSurgeGap` 650.
+  - **PIE (DebugMode 3 + bDbgRidge, player 500):** compile 0/0, no SWB errors. Crab angle (move dir vs body) p50 0.5°, p95 9° (was up to ~60° at corners). Speed spikes > 1500 uu/s²: 1 (the final stop at 195 uu/s at the edge, during the skid clip). Yaw rate p95 50°/s. Chase gap 698–2297, no catch at 500. Flat-ground planted front paw drift p50 75 uu/s at ~500 (≈15%). Edge stop 6 uu from the mark; RDGONE; player freed.
+
+### v10: relentless chase — no stalk, walking or standing gets caught (2026-12-18) — done, BP saved
+
+- **Request:** the wolf walked after the player, stopped when the player stopped, and early on a walking player could escape. It is a chase scene: the player must sprint for their life.
+- **Cause (from the user's real play log 12-18):** phase 1 "stalk" lasted until the player had covered 3000 uu (~15 s at a walk). It held 1100 back, matched the player's speed (so it stopped when they stopped) and only crept in after 4 s idle. Then brake + roar stood still ~2 s. In chase the rubber band held 800 behind at any player speed.
+- **Backup** before v10: `Saved/Backup/SheepWolfBeat_v10_20261218_105015/` (BP, CLAUDE.md, `dsl/` = RidgeStart, RidgeTick, RdChase, RdGait before v10).
+- **DSL source:** `Saved/SWB_work/swb_v10_add.txt` (read after v2..v9; the expander now skips `;` comment lines). Rewritten graphs: RidgeStart, RdChase, RdGait, RidgeTick.
+- **How it works (`bRelentless`, Ridge category, default true; false = v9 stalk → roar → chase):**
+  - RidgeStart goes straight to phase 3 (WolfHunt already ends on the howl). The wolf stands for `ChaseStartDelay` 1.2 s (idle), then launches (`RDLAUNCH`, ChaseFXStart).
+  - Target gap `RdGapT` shrinks from `ChaseGapStart` 750 to `ChaseGapEnd` 650 over `ChaseGapShrinkTime` 20 s. Surges pull it in by `ChaseSurgeDrop` 120 (not below `ChaseSurgeGapMin` 620).
+  - Speed target = player speed + ChaseGain·(gapE − target), clamped `ChaseMinSpeed` 350…`ChaseMaxSpeed` 1250. **gapE = min(trail gap, straight 2D distance)**, so on switchbacks the wolf doesn't close inside the catch radius while still "far" on the trail (in the first v10 run a sprinter was caught at trail gap 701 / straight 516).
+  - **Lunge:** after `ChaseLungeGrace` 2 s, if the player's smoothed speed < `ChaseLungePv` 300 (walking/standing) and gapE < `ChaseLungeGap` 1000, the speed target is at least `ChaseLungeSpeed` 650 (`RDLUNGE`).
+  - Catch also fires when the player is **in front of the wolf** (dot(wolf heading, to player) > `WolfCatchFrontDot` 0.5) within WolfCatchDist 520 and |dz| < 350, even if the trail gap is longer (a player running back past the wolf).
+  - RdGait: idle only before launch; after launch the chase gait floor (`ChaseMinGait` trot) holds.
+- **Player numbers (pawn CDO, read only):** Run Speed 500, Walk Speed 250, Stamina 500, Stamina_DrainRate 0.1, RechargeRate 1, RechargeDelay 3. The real sprint in the user's log was ~427 uu/s, walk 200.
+- **PIE (DebugMode 3 + bDbgRidge):** compile 0/0, no Accessed None / runtime errors.
+  - Standing still: launch 1.2 s → caught at 1.69 s.
+  - Walking (200): lunge → caught at 3.3 s (2.1 s after launch).
+  - Sprinting (debug drive, measured 450–780 uu/s on the ridge): never caught; straight gap ~600–870 (avg 690), trot rate 1.0–1.5; reached `CL_TRG_JumpCutscene` at 29.2 s → jump → RDGONE → player freed.
+- **Logs:** `RDSTART relentless=`, `RDLAUNCH`, `RDLUNGE`, `RDSURGE`; `RD` now has `gapE`, `gapT`, `d2`, `front`.
+- **v10 caveats:**
+  - Not tested with a real keyboard. The debug drive ran faster than the user's real 427 sprint; the controller follows the player's speed, so a 427 sprinter should hold the same gap, but this is not measured.
+  - The rubber band means a sprinter never gains distance; any slowdown below ~300 for > ~1–2 s is a catch. Stamina was not measured in play. If it runs out before the jump (~30 s of sprint), raise `ChaseGapEnd` or lower `ChaseLungeSpeed`.
+  - At 700–800 uu/s the wolf is still in trot at rate ~1.5 (the trot→canter switch is at ~960). It may look busy; lower `WolfRateMax` or move the canter switch if so.
+  - Reaction window after WolfHunt: the wolf starts 591 away (catch 520), so a player who doesn't move within ~1.5 s is caught. Raise `ChaseStartDelay` to be kinder.
+  - Instance values were set with set_properties but the actor package isn't saved; the CDO holds the same values.
+
+
+## CloudRidge sheep CL_Sheep_00..06: faster than the player + cliff jump with jump anim (2026-12-17) — done, BP saved
+
+Method: Blueprint only, over MCP. Asset `/Game/LUCID/CloudRidge/BP_CL_Sheep` (the team's BP; the 7 placed instances in outliner `CloudRidge/Sheep` were not moved or duplicated, no mesh/anim asset edited).
+
+- **Backup** before this change: `Saved/Backup/CL_Sheep_Jump_20261217_225146/` (BP uasset as on disk 22:48 — git already showed it modified —, CLAUDE.md, `dsl_EventGraph.txt` / `dsl_UserConstructionScript.txt` = the original graphs, `clsheep_paths.json`).
+  - Revert: close the editor and copy the uasset back, or paste `dsl_EventGraph.txt` back with `write_graph_dsl` (the original logic was only an EventTick).
+- **DSL source:** `Saved/SWB_work/clsheep_v1.txt` (macro form; `$Var`, `set!`, `call`, `log`). Id cache `varmap_cls.json`. Tail data `clsheep_taildata.json`, obstacle samples `clsheep_obs.json`.
+- **Original behaviour (kept):** state 0 waits for player x > `ScareX` (186500) → Delay → StartleAnim → run along the instance's own `Path` spline with weave (`Weave`, `Phase`) → idle. Reset when the player goes back below ScareX−1500. Per-instance MaxSpeed/Delay/Phase still used.
+- **Speed:** target = player top speed (CMC MaxWalkSpeed, min `PlayerSpeedFallback` 500) × `SpeedMul` 1.12 × clamp(MaxSpeed/860, 1±`SpeedVar` 0.05) → 532–588 at player 500 (1.06–1.18×). `RunAccel` 1100, `StopDecel` 700 (brakes to the stop point).
+- **Path tail (runtime, CDO arrays):** the team's splines ended on the plateau before the cliff. `BuildTail` matches the spline end to `TailEndRef[i]` (≤250), removes `TailCut[i]` end points and appends `TailPts[TailOfs[i]..TailOfs[i+1])` (world, traced ground z) — lanes across the gap and stop points:
+  - s0 (198950,−2245), s2 (198960,−2080), s3 (199000,−1470), s5 (199000,−2445) stop beside the landing; s1 (200150,−1620), s4 (200150,−2120), s6 (200350,−1850) run on through the rock corridor toward the door.
+  - Lanes y: s0 −2180, s1 −1730, s2 −2060, s3 −1280 (north of SM_CL_Sign), s4 −1950, s5 −2300, s6 −1840.
+- **Jump:** `SM_CL_GapFence` (x 197634–197646, 105 tall, whole width) stands at the edge, so the sheep leap fence + gap in one jump, like the player's cutscene jump (apex 230, 0.95 s).
+  - Takeoff/landing = first path crossing of `JumpTakeoffX` 197400 / `JumpLandX` 198480 (searched in BuildTail). Air time `JumpAirTime` 1.2 s → ~905–925 uu/s; speed bursts to that over `JumpRunup` 500 before takeoff.
+  - Arc: z = path z + 4·`JumpApex`(200)·u(1−u); pitch = atan of the arc slope × `JumpPitchScale` 0.35. `bAir` is re-tested after the step, so a low-fps frame never poses past the landing.
+  - **Anim:** `AnimJump` = Anim_Sheep_Jump_Run_IP, scrubbed by distance (montage rate 0, `MontageSetPosition`): run-in part until takeoff at clip `JumpClipTakeoff` 0.47 s, air part stretched over the air time up to `JumpClipLand` 1.24 s, then landing part at run speed until `JumpClipRunAt` 1.8 s → back to run. Clip times measured from hoof bones (probe: front hooves leave ~0.32–0.47, touch down ~1.18–1.24).
+- **Run/walk/idle anims:** montage crossfades (`PlaySlotAnimationasDynamicMontage` on DefaultSlot, single-node instance). Run_F_IP rate = speed/`RunAnimRef` 295 (stance speed measured −266…−300 uu/s at rate 1), clamp 0.5–2.4; Walk_F_IP below `WalkRunSwitch` 150 (ref 53); `AnimEndIdle` Idle_2 at the stop. The old rate (speed/650) made the feet slide.
+- **Separation (`bSeparate`, no sheep runs through another):** CL_Sheep_04 and 06 share a long stretch of path (x 190000–194700) and 04 is faster; before this it ran through 06 (2.7 uu apart).
+  - Each sheep reads the others' SkeletalMeshComponent (position; mesh right vector = body forward) and their speed from movement since its last frame (a BP can't read its own vars on another instance in DSL).
+  - Other ahead within `SepDist` 320 and lateral < `SepLat` 140 (`SepLatStill` 70 if it is standing): speed cap = its along-track speed + `SepGain` 2.5·(gap − `SepMin` 200). Crossing/head-on: only the sheep with the larger spawn key (x+0.001y) yields.
+- **Ground:** line trace snap within `GroundSnapTol` 60 of the path z; box sweep `RtCheck` every 50 uu (`RtBoxHalf` 55,22,28, bottom 30 above the feet) logs `RTHIT`.
+- **Logs** `[LUCID] CLS`: `TAIL` (match, jump distances, takeoff/land points), `ANIMINIT`, `ANIM`, `TAKEOFF`, `LAND` (air time, clip time), `STOP` (rtHits, sepF = frames capped by separation), `RTHIT`, `RESET`, `TRIG`; per frame `F` when `bLogFrames`.
+- **Debug:** `bDbgProbe` (plays `DbgProbeClips` at `ProbeRate` and logs hoof bones, `P`), `bDbgDrive` (on one sheep: drives the player along `DbgRoute` at `DbgRunSpeed` 500, logs `DBG`). Both false on the CDO/instances; set them only on PIE actors.
+- **PIE (player driven along the ridge at 500; 5 runs, the last two at ~5–10 fps):** compile 0/0 (warnings as errors), no Blueprint runtime errors.
+  - All 7 `TAIL` matched (dEnd ≤ 0.52). Takeoff x 197401–197441, landing x 198482–198554 on ground (z 2530), air 1.19–1.27 s, apex z 2730 (fence top 2635).
+  - `RTHIT` 0 for all 7 (≈220–290 sweeps each, fence included). All 7 reached their stop points.
+  - Cruise speed / player: 1.15, 1.07, 1.17, 1.06, 1.12, 1.18, 1.06 (s0..s6). Run anim rate 1.8–2.0.
+  - Closest two sheep: 142.6 uu centre-to-centre (04 following 06, ~26 uu nose-to-tail); sepF 04: 86–193 frames.
+- **Caveats:**
+  - Not checked by eye; not tested with a real keyboard (bDbgDrive drives input). The run anim at rate ~2 and the 0.3 s burst before takeoff (to ~910 uu/s, rate capped 2.4) may look busy.
+  - The first ~0.3 s after the startle still snaps the yaw from the placed facing onto the path (RInterp 6 — same as the original).
+  - Instance values were set on all 7 placed sheep with set_properties, but the actor packages can't be saved over MCP. The CDO holds the same values, so it works either way; save the level to keep the instance copies.
+  - The tail data is tied to the current spline ends (`TailEndRef`); if someone edits a sheep's Path end by more than 250 uu, `TAIL nomatch` is logged and that sheep runs its original path without the jump.
+  - Removed unused vars from the first draft: JumpMode, JumpStartLead, JumpStartTakeoffFrac, JumpLandRate, JumpLandRunTime, AnimJumpStart/Air/Land, JumpRate, LandT, WPos, WFwd, SepCone, TailJF.
