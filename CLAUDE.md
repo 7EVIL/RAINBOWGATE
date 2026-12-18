@@ -122,6 +122,25 @@ Method: Blueprint only, edited over MCP (`BlueprintTools.write_graph_dsl` + `Obj
 - **PIE note:** use `PlayMode_InEditorFloating`. In-viewport PIE throttles to about 3 fps when the editor isn't foreground.
 - **Saving:** the placed actor package stores no overrides for whale variables, so all values come from the BP CDO (saved).
 
+### Natural rise + spaced whale calls (2026-12-18) — BP saved
+
+- **Backup** before this change: `Saved/Backup/BP_WhaleCutscene_Feel_20261218_170558/` (BP uasset, the whale sound wave uasset, CLAUDE.md, `dsl/*.txt` for all 38 graphs). DSL source of the new graphs: `Saved/SWB_work/whale_feel_v1.txt`.
+- **Rise timing:** the old 6 keys gave a surge at 4.5 s (≈540 uu/s²), braking at 6 s, a dip to ~706 at 7.3 s, then a re-accel to 1111 at the join and a brake to 874 in the loop.
+  - New `IntroShotTimes` [0,1,2,3,4,5,6,6.3,7,8,9,10,11,12] / `IntroShotDistFrac` [0,.03639,.0834,.14748,.23049,.32967,.43769,.47033,.54549,.64831,.74384,.83234,.91656,1].
+  - The profile: 360 → smooth surge to a 1143 peak at ~5.9 s (overhead pass) → long glide → 874 by 11 s, which equals `LoopSpeed`, so the join has no speed change. Overhead pass position kept (D(6.3) within 36 uu of before; z peak 8286 at 6.5 s as before).
+  - PIE: max accel 242 uu/s² (0.25 s average), max jerk 332, loop 874 steady. CAM end 13.6 s, max cam rate 60.1. RTCLEAR 973 boxes, 0 hits, gap ≥ 300.
+  - Designer script (scratchpad, not kept): smoothstep rise to a peak at `tp`, cosine ease to `Vend` by `tc`, solved for D(12) = L and D(6.3) = 0.4669 L.
+- **Tail beat** (`UpdateWhaleAnim`): rate = clamp(speed/`AnimRefSpeed` 760) × clamp(1 + smoothed accel/`AnimAccelRef` 250, `AnimGlideMult` 0.7, `AnimThrustMax` 1.5), eased with `AnimRateSmooth` 1.5. `AnimRateMin` 0.5, `AnimRateMax` 1.8.
+  - Result: strong strokes while surging up (rate 0.5 → 1.78), glide over the top (1.77 → 0.91), cruise 1.15 in the loop (one beat ≈ 2.9 s; Swim clip is 3.33 s). Before: stuck at 1.8 from 2.5 s on.
+- **Whale calls:** the sound is one 53 s wav (`Whales-_-Sound-Effect-…_25810064`, cue without attenuation) with 8 calls about 6 s apart, played once at the cutscene start. Now it is played as single calls:
+  - Call windows measured with the cooked amplitude envelope (`EnvProbe`, `bDbgEnvProbe`; needs `bEnableAmplitudeEnvelopeAnalysis` on the wave in memory — it is set back to false, the wave asset is not saved).
+  - `VoiceCallStarts` [0, 8.4, 14.5, 21.6, 27.8, 36.9, 47.8], `VoiceCallLens` [3.8, 5, 2, 5.4, 3.2, 4.2, 5.6], `VoiceCallVol` [1, 1.2, 1.2, 0.8, 1.1, 1.2, 0.5] (the 47.8 call is ~2–4× louder than the rest).
+  - First call `VoiceFirstCall` 3 at `VoiceFirstDelay` 3.6 s (its two peaks land at ~3.8 s and ~6.3 s, the overhead pass). Then a random other call every len + `VoiceGapMin` 14 … `VoiceGapMax` 24 s, fade in `VoiceFadeInTime` 0.25, fade out `VoiceFadeOutTime` 0.9.
+  - Volume × smoothstep fade by player distance `VoiceFadeNear` 4000 … `VoiceFadeFar` 12000 (the cue has no attenuation, so without this it would be heard everywhere); beyond that the call is skipped. `bVoiceSchedule` false = old full clip.
+  - Graphs: `StartWhaleVoice` (from StartCutscene), `VoiceTick` (PostTick), `PlayVoiceCall`, `VoiceFadeInNow`, `VoiceStop`. Log `[LUCID] VOICE`.
+  - PIE: calls at +3.6 s, then 26.1 / 22.4 / 25.7 / 18.2 s apart (was ~6 s).
+  - **DSL gotcha:** `Audio|Components|Audio|FadeIn/FadeOut` resolve to SynthComponent in write_graph_dsl. VoiceFadeInNow / VoiceStop were built with `create_node` + `declaring_class /Script/Engine.AudioComponent` + `connect_pins`; don't rewrite them with write_graph_dsl.
+
 ### Assumptions and caveats
 
 - The ceiling is taken to be the water surface (z 9306), and the whale is not checked above it.
