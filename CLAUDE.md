@@ -260,12 +260,100 @@ Method: Blueprint only, edited over MCP (`BlueprintTools.write_graph_dsl` + `Obj
   - Whale speed 129 → 258 (2 s) → 569 (4 s) → 880 (6 s, at player height) → 1029 (8 s); z peak +1332 at 8 s.
   - Reveal call at 5.5 s. Intro done 14.25 s (join 876). CAM end 15.83 s, unlock OK, no BP errors.
 
+### Whale voice IsValid guard + longer lock watchdog (2026-12-21) — BP saved
+
+- **Backup:** `Saved/Backup/BP_WhaleCutscene_VoiceFix_20261221/` (BP uasset, CLAUDE.md).
+- **Bug:** at the reveal call, `VoiceStop` faded out `WhaleAudio` after the component was destroyed. This raised "Blueprint Runtime Error … AudioComponent_1 is not valid (pending kill)"; the fade was skipped and nothing else broke.
+- **Fix:** `VoiceStop` and `VoiceFadeInNow` now run FadeOut / FadeIn only through a `Utilities|IsValid` macro on WhaleAudio.
+  - Added with `create_node` + `break_pins` / `connect_pins`; the FadeOut / FadeIn nodes (AudioComponent) were kept.
+  - Still don't rewrite these two graphs with write_graph_dsl.
+- **`LockMaxSeconds` 25 → 45** (CDO + instance):
+  - The watchdog counts unclamped game time, but the camera timeline uses Dt clamped to 0.04. At low fps the watchdog can fire before the camera ends.
+  - In one PIE run the editor fell to about 3–5 fps: the watchdog fired at lock 25 s while camera time was only 6.8 s.
+  - In a normal run the camera ended at 15.9 s with lock time 23.9 s.
+- **PIE (DebugMoveTest 2, then reset to 0):** reveal call at 5.5 s faded out the still-playing call, with 0 errors. CAM end 15.87 s, unlock OK, and later calls 21–26 s apart.
+
 ### Assumptions and caveats
 
 - The ceiling is taken to be the water surface (z 9306), and the whale is not checked above it.
-- Fish (246 actors) are excluded from the validation sweep.
+- Fish: the old 246 greybox Fish actors were removed on 2026-12-21 (see below); the whale's `ValidationIgnoreActors` is now [] on the instance.
 - The path is shaped for the existing geometry, so neither roll nor scaling was needed.
 - No other cutscene trigger was found along the walk to TRG_WhaleDeck. A real keyboard walk from the tunnel entrance was not tested; only the trigger and the input restore were checked.
+
+## Aquarium fish schools — real fish replace Fish_001..246 (2026-12-21) — BP saved, level NOT saved
+
+- **Backup:** `Saved/Backup/AquaFish_20261221/`. Holds:
+  - `ExternalActors/`: the 247 greybox fish actor packages (Fish_001..246 + the stray `SM_Fish_Greybox`, which was kept in the level).
+  - `oldfish.json` (labels and transforms), CLAUDE.md, BP_WhaleCutscene.uasset.
+- **Level changes (unsaved: the user must save the level):**
+  - The 246 `Fish_###` StaticMeshActors (SM_Fish_Greybox) were deleted.
+  - Placed `AquaFishSchools` (BP_AquaFishSchools) at (99355, 35424, 6000), outliner folder `Aquarium/Fish`.
+  - Whale instance `ValidationIgnoreActors` was set to [] (the 246 fish refs; the other 2 entries were already None).
+- **Asset:** `/Game/LUCID/Aquarium/BP_AquaFishSchools` (Actor). DSL source: `Saved/SWB_work/fish_v1.txt` + `fish_v2.txt` (v2 wins), macro form; var cache `varmap_fish.json`.
+- **Meshes:** the pack's vertex-animated static meshes `/Game/FishForSchoolSystemV2/Meshes/<Species>/SM_*_VA`; the swim is in the material, so there is no skeletal or anim cost. The SK_/Anim_ assets are not used.
+  - Species order (`SpMesh` / `SpScale`): Bonito 1.55, Clownfish 4.0, ClownTrigger 1.55, Cod 1.85, Cowfish 1.55, ElephantFish 1.6, Flagtail 1.4, MoorishIdol 2.0, Perch 1.5, SergeantBaker 1.55, SplendidDotty 4.6.
+- **How it works:**
+  - One InstancedStaticMeshComponent per school (13 ISMs, 129 fish), no collision, no shadows (`bFishShadows`), cull at `CullEnd` 15000.
+  - Each school swims a closed tilted ellipse: `SchCenter`, `SchRad` (a, b, zAmp), `SchWaves`, `SchYaw`, `SchSpeed` (signed, uu/s). It runs all the time from BeginPlay, not tied to the whale.
+  - Every frame the **ISM component** is moved along the loop (1 transform per school). Each fish's local offset (spread `SchSpread` + sway `WanderAmp` 60 / `WanderAlong` 80, yaw ±`WanderYaw` 8, pitch ±`WanderPitch` 4) is batch-updated only every `WanderFrames` 3 frames. Beyond `WanderNearDist` 5000 from the player it uses `FarWanderFrames` 8, and when the ISM was not rendered it uses ×`HiddenWanderMul` 4.
+  - **Whale avoidance:** whale = the BP_WhaleCutscene's whale mesh (bounds centre, smoothed direction), treated as a capsule (`WhaleHalfLen` 750).
+    - A school within `WhaleSoftRadius` 1400 + its reach switches to per-fish mode (`SchoolAvoid`). Each fish is pushed out of the capsule with VInterpTo (`AvoidSpeed` 2.5), rate-limited by `AvoidMaxRate` 1600 uu/s and capped at `AvoidMax` 1400.
+    - There is a hard floor at `WhaleHardRadius` 650. Fish turn toward their actual motion (`TurnRate` 5), and the school returns to cheap mode once the push has decayed.
+  - **Tunnel:** `BuildTunnelGrid` line-traces SM_Aqua_Tunnel (complex) at BeginPlay into a 70×31 grid of 150 uu cells (`GridOrigin` 93800, 31600; 286 tunnel cells). It also logs a `MAP` when `bDbgMap` is on.
+    - `TunnelPush` sends a displaced fish that enters a tunnel cell (±`TunnelMargin` 200) within z `TunZLo` 6700 … `TunZHi` 7240 back out vertically, on the side its school's base point is on, so it never crosses through the tunnel.
+- **Schools** (13; centre, a/b/zAmp, speed): see `SchCenter` etc. on the CDO.
+  - On 12-21, Dotty_S → (101600, 35600, 6130), Flagtail → (98400, 34950, 7750) and Elephant → (98800, 34500, 5050) were moved off the whale's **intro** path (they were 60–450 from it).
+  - Offline check script: scratchpad `relo2.py` (not kept). It uses the whale intro + loop points and the tunnel MAP.
+- **Debug (all off on CDO and instance):**
+  - `bValidate`: sphere traces along every school path at BeginPlay, logs `VALIDATE`.
+  - `bLogPerf`: every `PerfLogSeconds`, logs `perf`: avgMs/maxMs of the BP tick, avoidSchoolFrames, minWhaleGap, hardPush, tunPush, clrHits.
+  - `bDbgClear`: every 0.2 s, line traces each displaced fish from its base, logs `CLR HIT`.
+  - `bDbgMap`. Log prefix `[LUCID] FISH`.
+- **PIE (whale DebugMoveTest 2, then reset to 0):**
+  - Compile 0/0 (warnings as errors). `VALIDATE` 0 hits on all 13 schools.
+  - Through the intro, rise and loop: minWhaleGap 868 (fish to whale axis), hardPush 0, clrHits 0, tunPush 18.
+  - BP tick about 0.5–1.0 ms avg for 129 fish, ≤ 3 ms max in normal frames. An earlier per-fish-every-frame version cost 4 ms; spikes of 5–6 ms only appeared in editor hitch frames.
+  - No BP runtime errors. The whale cutscene ran as before (intro done 14.23 s, CAM end 15.8 s).
+- **Caveats:**
+  - Not checked by eye. The VA swim phase may look in sync inside a school, and scales were picked from mesh lengths (Clownfish 11 uu and Dotty 8 uu are ×4–4.6).
+  - Schools near the surface (ClownTrig, Cowfish, Bonito_H) and the big Bonito_D ring still pass within ~550–900 of the whale's path, so they scatter when it passes (by design: no hard pushes).
+  - The level must be saved by the user, or the deletions and the new actor are lost.
+### Schools along the tunnel glass, near + far (2026-12-21, v3) — BP saved
+
+- **Backup:** `Saved/Backup/AquaFish_Glass_20261221/` (BP uasset, CLAUDE.md, fish_v2.txt). DSL: `Saved/SWB_work/fish_v3.txt` (read after v1 + v2).
+- **Glass shape** (complex traces, `DbgGlassMap` / `DbgGlassSide`, `bDbgGlassMap`):
+  - West vault x 94,400–98,300: full glass, walls at y 35,189 / 35,658, roof top z ≈ 7,155 (frame up to 7,189).
+  - East strip x 98,400–103,000 and the N–S leg (walls x 103,106 / 103,542, y 31,924–35,100): only a low glass strip at the walls (z ≈ 6,850–6,900); from above the first hit is the floor at about 6,810 (no roof).
+  - The deck bulge x 99,950–100,700 reaches y 34,980–35,870.
+  - The whale loop crosses over the vault at x ≈ 95,400, z 7,975.
+- **6 new schools** (indices 13–18; 59 fish, total 188 in 19 ISMs). Each loop's near side runs about 200–300 from the glass and its far side about 600–750 from it:
+
+  | # | School | Species | n | Centre | a / b / zAmp |
+  |---|---|---|---|---|---|
+  | 13 | VaultOver | MoorishIdol | 9 | (97050, 35424, 7480) | 1150 / 330 / 40 |
+  | 14 | VaultS | Flagtail | 10 | (96300, 34640, 6980) | 1700 / 260 / 90 |
+  | 15 | VaultN | Clownfish | 14 | (96700, 36270, 6950) | 1500 / 250 / 70 |
+  | 16 | LegE | SplendidDotty | 14 | (104050, 33500, 6920) | 1300 / 120 / 70, yaw 90 |
+  | 17 | LegW | Cowfish | 6 | (102560, 33300, 6950) | 1200 / 250 / 80, yaw 90 |
+  | 18 | EastS | ClownTrigger | 6 | (101950, 34650, 6930) | 750 / 240 / 60 |
+
+  - VaultOver passes just over the roof; the other five run beside the walls.
+  - The old Flagtail school (index 4) was raised to z 7950 to make room above the vault.
+- **Glass-safe whale push:** `TunZHi` 7240 → 7200, `TunnelMargin` 200 → 100.
+  - A fish from a school beside the glass (its base inside the tunnel height band) is no longer snapped up or down.
+  - `TunShrink` / `TunTry` keep 50 / 25 / 0 % of the sideways push and turn the rest into vertical motion away from the whale, so a fish caught between the whale and the glass still escapes.
+  - Schools above or below the glass keep the side-preserving vertical snap.
+- **PIE (whale DebugMoveTest 2, then reset to 0):**
+  - Compile 0/0. `VALIDATE` 0 hits on all 19 schools, after moving the new ones out by 80–150 from the first try (the frame sticks out past the glass).
+  - 3 runs: hardPush 0 (an earlier run without TunTry had 7 hard pushes and a closest gap of 578), minWhaleGap 850–1,117, clrHits 0. The whale cutscene was unchanged (intro done 14.24 s, CAM end 15.85 s).
+  - BP tick about 0.9–1.6 ms average for 188 fish.
+  - The editor sometimes slowed as a whole (dt pinned at 0.05). In those frames the same fish work measured 7–20 ms; the `SPIKE` log showed only 1–3 schools were avoiding the whale at the time.
+- **Found during this test:** BP_WhaleCutscene `VoiceStop` called FadeOut on `WhaleAudio` after the component was destroyed ("pending kill"). Fixed the same day; see "Whale voice IsValid guard" below.
+- **DSL gotchas found:**
+  - BreakHitResult must bind named outputs (`(bind (hb hi htm hd hl hip hn hin hpm ha) (Collision|BreakHitResult h))`).
+  - `GetAccurateRealTime` returns (int Seconds, double PartialSeconds), so time it in two small functions.
+  - `AssetTools.read_file` fails above about 80 KB.
+  - `SceneTools.trace_world` uses simple collision and misses the tunnel.
 
 ## SheepWolfBeat — the sheep wakes and runs, then the wolf appears (2026-12-13)
 
