@@ -122,12 +122,238 @@ Method: Blueprint only, edited over MCP (`BlueprintTools.write_graph_dsl` + `Obj
 - **PIE note:** use `PlayMode_InEditorFloating`. In-viewport PIE throttles to about 3 fps when the editor isn't foreground.
 - **Saving:** the placed actor package stores no overrides for whale variables, so all values come from the BP CDO (saved).
 
+### Natural rise + spaced whale calls (2026-12-18) — BP saved
+
+- **Backup** before this change: `Saved/Backup/BP_WhaleCutscene_Feel_20261218_170558/` (BP uasset, the whale sound wave uasset, CLAUDE.md, `dsl/*.txt` for all 38 graphs). DSL source of the new graphs: `Saved/SWB_work/whale_feel_v1.txt`.
+- **Rise timing:** the old 6 keys gave a surge at 4.5 s (≈540 uu/s²), braking at 6 s, a dip to ~706 at 7.3 s, then a re-accel to 1111 at the join and a brake to 874 in the loop.
+  - New `IntroShotTimes` [0,1,2,3,4,5,6,6.3,7,8,9,10,11,12] / `IntroShotDistFrac` [0,.03639,.0834,.14748,.23049,.32967,.43769,.47033,.54549,.64831,.74384,.83234,.91656,1].
+  - The profile: 360 → smooth surge to a 1143 peak at ~5.9 s (overhead pass) → long glide → 874 by 11 s, which equals `LoopSpeed`, so the join has no speed change. Overhead pass position kept (D(6.3) within 36 uu of before; z peak 8286 at 6.5 s as before).
+  - PIE: max accel 242 uu/s² (0.25 s average), max jerk 332, loop 874 steady. CAM end 13.6 s, max cam rate 60.1. RTCLEAR 973 boxes, 0 hits, gap ≥ 300.
+  - Designer script (scratchpad, not kept): smoothstep rise to a peak at `tp`, cosine ease to `Vend` by `tc`, solved for D(12) = L and D(6.3) = 0.4669 L.
+- **Tail beat** (`UpdateWhaleAnim`): rate = clamp(speed/`AnimRefSpeed` 760) × clamp(1 + smoothed accel/`AnimAccelRef` 250, `AnimGlideMult` 0.7, `AnimThrustMax` 1.5), eased with `AnimRateSmooth` 1.5. `AnimRateMin` 0.5, `AnimRateMax` 1.8.
+  - Result: strong strokes while surging up (rate 0.5 → 1.78), glide over the top (1.77 → 0.91), cruise 1.15 in the loop (one beat ≈ 2.9 s; Swim clip is 3.33 s). Before: stuck at 1.8 from 2.5 s on.
+- **Whale calls:** the sound is one 53 s wav (`Whales-_-Sound-Effect-…_25810064`, cue without attenuation) with 8 calls about 6 s apart, played once at the cutscene start. Now it is played as single calls:
+  - Call windows measured with the cooked amplitude envelope (`EnvProbe`, `bDbgEnvProbe`; needs `bEnableAmplitudeEnvelopeAnalysis` on the wave in memory — it is set back to false, the wave asset is not saved).
+  - `VoiceCallStarts` [0, 8.4, 14.5, 21.6, 27.8, 36.9, 47.8], `VoiceCallLens` [3.8, 5, 2, 5.4, 3.2, 4.2, 5.6], `VoiceCallVol` [1, 1.2, 1.2, 0.8, 1.1, 1.2, 0.5] (the 47.8 call is ~2–4× louder than the rest).
+  - First call `VoiceFirstCall` 3 at `VoiceFirstDelay` 3.6 s (its two peaks land at ~3.8 s and ~6.3 s, the overhead pass). Then a random other call every len + `VoiceGapMin` 14 … `VoiceGapMax` 24 s, fade in `VoiceFadeInTime` 0.25, fade out `VoiceFadeOutTime` 0.9.
+  - Volume × smoothstep fade by player distance `VoiceFadeNear` 4000 … `VoiceFadeFar` 12000 (the cue has no attenuation, so without this it would be heard everywhere); beyond that the call is skipped. `bVoiceSchedule` false = old full clip.
+  - Graphs: `StartWhaleVoice` (from StartCutscene), `VoiceTick` (PostTick), `PlayVoiceCall`, `VoiceFadeInNow`, `VoiceStop`. Log `[LUCID] VOICE`.
+  - PIE: calls at +3.6 s, then 26.1 / 22.4 / 25.7 / 18.2 s apart (was ~6 s).
+  - **DSL gotcha:** `Audio|Components|Audio|FadeIn/FadeOut` resolve to SynthComponent in write_graph_dsl. VoiceFadeInNow / VoiceStop were built with `create_node` + `declaring_class /Script/Engine.AudioComponent` + `connect_pins`; don't rewrite them with write_graph_dsl.
+
+### Natural turning (2026-12-19) — BP saved
+
+- **Backup** before this change: `Saved/Backup/BP_WhaleCutscene_Turn_20261219/` (BP uasset, CLAUDE.md, `dsl/` = ApplyWhaleCenterPose, RuntimeClearance, StartCutscene). DSL source: `Saved/SWB_work/whale_turn_v1.txt`.
+- **Problem (user video, 12-18):** the body turned "stiff, like a car" at the overhead roll-over and the nose-down at ~10 s. The old rotation lerped (speed 4) to the spline tangent at the centre, so it copied the path's uneven curvature: the rate went 1 → 31 → 62 → 17 → 57 °/s in pulses (max ang. accel ~170–230 °/s²), and bank was capped at 4°.
+- **New `NaturalTurn`** (called from `ApplyWhaleCenterPose` when `bNaturalTurn`, in state 1, and in state 3 when `bNaturalTurnLoop`; the path itself is unchanged):
+  - Target direction = chord from tail to head along the path: P(U + lead + `TurnBodyHalf`) − P(U + lead − TurnBodyHalf), lead = `TurnLeadTime` × speed. U is a unified distance (intro, then loop past the join, `NatU`/`NatPrevLoop`), so the chord runs smoothly across the join. Helper `PathPointAt` (NatQ → NatP).
+  - The body direction `NatFwd` is turned by a critically damped angular spring (`TurnOmega` 2.5, `TurnDamping` 1, caps `TurnMaxRate` 45 °/s, `TurnMaxAccel` 90 °/s²); angular velocity `NatW` has no roll component.
+  - Bank = turn rate about the body up axis × `TurnBankGain` 0.35, clamped ±`TurnBankMax` 15, eased with `TurnBankSmooth` 3.
+  - Off: `bNaturalTurn` false = old lerp (`WhaleRotSmoothSpeed` / `LoopRotSmoothSpeed`).
+- Offline design: `natsim.py` (scratchpad, not kept) replays the logged path; the chosen values cut max rate 65 → 37 °/s and head/tail off-path 507 → 342 uu in the intro.
+- **PIE (DebugMoveTest 1):** rate rises smoothly 9 → 17 → 34–37 (overhead roll-over) → 25 → 17 °/s, max ang. accel 29 °/s² (0.2 s avg; was 170), no stop/spike, join 22 → 21 °/s. Pitch peaks +60 / −36 (was +63 / −43: the body now lies along the chord). Bank −6…+9°.
+  - `RuntimeClearance` now sweeps intro + loop: 1169 boxes, 0 hits, gap ≥ 200. CAM end 13.6 s, unlock OK, no BP errors.
+- Log: `[LUCID] TURN t= st= roll= rate= turn= pitch=` (when `bLogFrames`).
+
+### Smooth cutscene start (2026-12-19) — BP saved
+
+- **Backup:** `Saved/Backup/BP_WhaleCutscene_CamStart_20261219/` (BP uasset, CLAUDE.md, `dsl/` = UpdateCamera, PostTick, LockPlayer, EnforceLock). DSL source of the new graph: `Saved/SWB_work/whale_camstart_v1.txt`.
+- **Problem:** on entering the trigger the player stopped dead, the view froze for `CamHoldEnd` 0.8 s, then started turning.
+- **Fix:**
+  - `CamHoldEnd` 0.8 → **0**: the camera turns toward the whale from the first frame.
+  - Ease-in: in `UpdateCamera` the camera's angular accel = `CamMaxAccel` × smoothstep(CamElapsed / `CamStartEase` 0.6), with a floor of 0.1, so the turn starts gently instead of with a step in acceleration.
+  - New `LockGlide` (first in PostTick): while unlocked it stores the pawn's horizontal velocity (`GlideV`). For `LockGlideTime` 0.5 s after the lock it moves the pawn by GlideV·(1−u)² (swept), so the player slows to a stop instead of halting (≈ v·T/3, 35 uu at walk speed).
+  - **DSL gotchas found while doing this:**
+    - read_graph_dsl prints `(CallFunction|UpdateCamera)` in PostTick as `(Class|HorrorEngine|UpdateCamera)`, and `EndCutscene` as `(Default|EndCutscene)` (which resolves to Cutscene_Manager).
+    - Write `CallFunction|…` instead, and replace `Math|Vector|vector±*vector` with `+ - *` and `FInterpTo_Constant` with `FInterptoConstant` before writing back.
+    - Bool getters read back as `(|GetbX)`; write them as `Variables|<Category>|GetX`.
+- **PIE (DebugMoveTest 2, walking into the trigger):** cam rate 0.4 → 2.7 → 12.6 → 29 → 47 → 60 °/s over 0–1.0 s, then eases back to ~7 °/s by 1.8 s and follows the whale. Player glided 35 uu. CAM end 13.65 s, unlock OK, no BP errors.
+
+### Sound first → look → slow grand rise (2026-12-19) — BP + ATT_Whale_Call saved
+
+- **Backup:** `Saved/Backup/BP_WhaleCutscene_Reveal_20261219/` (BP uasset, CLAUDE.md, `whale_feel_v1_before.txt`).
+- **Request:** hear the whale first, have the player look toward the sound, then see the whale rise up grandly. The rise still felt unnatural.
+- **Sequence now** (times from the trigger):
+
+  | Time | What happens |
+  |---|---|
+  | 0.15 s | First call (`VoiceFirstDelay` 0.15, call 3) |
+  | 0.45 s | Camera starts turning toward the whale/sound (`CamHoldEnd` 0.45, `CamStartEase` 1.0); on it by ~1.8 s |
+  | 0–2.5 s | Whale lurks deep, creeping at 70 |
+  | 2.5–10.5 s | Slow smoothstep rise to a 1041 peak |
+  | 10.8 s | Overhead pass |
+  | → 16.7 s | Glides down to 874 (= `LoopSpeed`), then joins the loop |
+
+  - Max accel 182 uu/s² (was 242), peak 1041 (was 1143). Intro is 16.7 s (was 12).
+- **New keys:**
+  - `IntroShotTimes` [0..16 step 1, 16.714].
+  - `IntroShotDistFrac` [0,.00667,.01335,.0202,.03112,.05244,.0885,.14148,.21136,.29599,.39103,.49008,.58787,.68199,.77147,.85694,.94045,1].
+  - Designer: scratchpad `design2.py` (args Tp=2.5, v0=70, R=8; overhead D/L 0.47033 kept).
+- **Overhead-relative timings shifted +4.5 s:**
+
+  | Variable | Old | New |
+  |---|---|---|
+  | `FOVInStart` | 4 | 8.5 |
+  | `FOVOutStart` | 7.4 | 11.9 |
+  | `ShakeStartTime` | 4.5 | 9.0 |
+  | `MouthOpenTime` | 2 | 6.5 |
+  | `MouthCloseTime` | 6.8 | 11.3 |
+  | `CamReturnStart` | 11 | 15.7 |
+  | `CamEnd` | 16 | 20.7 |
+
+- **3D whale calls:**
+  - New `ATT_Whale_Call` (`/Game/LUCID/Aquarium`, duplicated from ATT_SWB_Room): spatialize on, distance attenuation and LPF off, stereo spread 600, reverb 2000–12000. Volume by distance is still the BP's `VoiceFadeNear/Far`.
+  - New BP var `WhaleCallAttenuation` (Refs) is passed to SpawnSoundAttached in `PlayVoiceCall`, so the call comes from the whale's direction.
+- **PIE (DebugMoveTest 2):**
+  - Call at 0.15 s. Camera 0.5 → 52 °/s at 1.5 s → on the whale (off-axis 4°) by 2 s.
+  - Speed 70 until 2.5 s, then 87/154/285/456/638/807/941/1015/1045 every 0.5–1 s. Whale z peak +1385 above the player at 11.0 s.
+  - Intro done 16.72 s, join 874.7. CAM end 18.35 s, unlock OK.
+  - RTCLEAR intro+loop 1159 boxes, 0 hits. Calls ~20–25 s apart. No BP errors.
+
+### Second whale call when the whale is seen rising (2026-12-19) — BP saved
+
+- **Backup:** `Saved/Backup/BP_WhaleCutscene_RevealCall_20261219/` (BP uasset, CLAUDE.md, `whale_feel_v1_before.txt`).
+- **Request:** the user confirmed the "sound first" opening, and wanted another call when the player sees the whale rising.
+- **How it works:**
+  - `VoiceTick` plays call `VoiceRevealCall` (6, the big 5.6 s call) at `VoiceRevealTime` 8.0 s after the cutscene start, once (`bVoiceRevealDone`). Volume is × `VoiceRevealVolMul` 1.5 via runtime `VoiceVolMul` (reset to 1 after; also reset in `StartWhaleVoice`).
+  - If a call is still playing, it is faded out first. The random schedule restarts after it (len + 14–24 s).
+  - Off: `bVoiceRevealCallOn` false.
+- **PIE:** calls at 0.15 s (call 3) and 8.0 s (reveal; the whale crosses player height at 8.5 s, overhead at 10.8 s, the call runs to 13.6 s). The next random call came 24.7 s later. No BP errors.
+- `VoiceVolMul` is not instance-editable (set_properties on the instance fails); it is initialised in StartWhaleVoice instead.
+
+### Camera searches for the sound + handheld sway (2026-12-19) — BP saved
+
+- **Backup:** `Saved/Backup/BP_WhaleCutscene_CamSearch_20261219/` (BP uasset, CLAUDE.md, `dsl/UpdateCamera.txt`). DSL source of the new graph: `Saved/SWB_work/whale_camsearch_v1.txt`.
+- **Request:** while the first call plays the camera sat still. The user wanted it to look left/right a little as if searching for the sound, come back, then turn left to find the whale, with a slight natural sway.
+- **New `CamSearch`** (PostTick, before UpdateCamera):
+  - `CamSearchRot` = StartRot + right glance `CamSearchRightYaw` 18 (sin² bump `CamSearchT0` 0.35 → `CamSearchMid` 1.6, pitch +`CamSearchPitchAmp` 3), then left glance −`CamSearchLeftYaw` 12 (Mid → `CamSearchT1` 2.9, pitch −1.5), centre until `CamSearchEnd` 3.1. After that the target is the whale (old logic).
+  - Sway: `CamSwayY/P` = `CamSwayAmp` 0.8° × (sum of 2 sines, 0.21/0.47 Hz yaw, 0.33/0.71 Hz pitch ×0.7). It fades in over 0.8 s and out over 1.5 s from `CamReturnStart`, so the end pose is exact.
+- **UpdateCamera patches:** the target selects CamSearchRot while `bCamSearchOn` and CamElapsed < CamSearchEnd; CamOut adds CamSwayP/Y. Also `CamHoldEnd` 0, `CamStartEase` 0.4.
+- **PIE** (with 14/9; the follower lag gives ~70% of the keyed angle, hence 18/12 now):
+  - Camera yaw +10° at 1.2 s → −6° at 2.4 s → −2.6° at 3.0 s, then a decisive left turn at up to 59 °/s, on the whale by 4.4 s (off-axis ~3°).
+  - CAM end 18.38 s, max cam rate 60.2, no BP errors.
+- Off: `bCamSearchOn` false / `CamSwayAmp` 0.
+
+### Search shot cut, immediate turn + immediate rise (2026-12-19) — BP saved
+
+- **Backup:** `Saved/Backup/BP_WhaleCutscene_NoSearch_20261219/` (BP uasset, CLAUDE.md).
+- **Request:** drop the look-around shot. On entering, turn left to the whale right away, and the whale rises right away.
+- **Values:**
+  - `bCamSearchOn` false (graph kept), `CamHoldEnd` 0, `CamStartEase` 0.4. The sway (`CamSwayAmp` 0.8) stays.
+  - The 2.5 s lurk is removed. Rise from 120 uu/s at t=0, smoothstep to a 1035 peak at 8 s, overhead 8.3 s, glide to 874 by 13.2 s, join at 14.23 s (`design2.py 0 120 8`).
+  - `IntroShotTimes` [0..14, 14.228]; `IntroShotDistFrac` [0,.01272,.03243,.06423,.11122,.1744,.25275,.34321,.44067,.53895,.63469,.72625,.81344,.89761,.98095,1].
+  - Overhead-relative timings −2.5 s:
+
+    | Variable | Old | New |
+    |---|---|---|
+    | `FOVInStart` | 8.5 | 6.0 |
+    | `FOVOutStart` | 11.9 | 9.4 |
+    | `ShakeStartTime` | 9.0 | 6.5 |
+    | `MouthOpenTime` | 6.5 | 4.0 |
+    | `MouthCloseTime` | 11.3 | 8.8 |
+    | `CamReturnStart` | 15.7 | 13.2 |
+    | `CamEnd` | 20.7 | 18.2 |
+    | `VoiceRevealTime` | 8.0 | 5.5 |
+
+- **PIE:**
+  - First call at 0.15 s. The camera turns left at once: rate 19 → 56 → 60 °/s at 0.4–1.0 s, on the whale (off-axis 1.3°) at 1.4 s.
+  - Whale speed 129 → 258 (2 s) → 569 (4 s) → 880 (6 s, at player height) → 1029 (8 s); z peak +1332 at 8 s.
+  - Reveal call at 5.5 s. Intro done 14.25 s (join 876). CAM end 15.83 s, unlock OK, no BP errors.
+
+### Whale voice IsValid guard + longer lock watchdog (2026-12-21) — BP saved
+
+- **Backup:** `Saved/Backup/BP_WhaleCutscene_VoiceFix_20261221/` (BP uasset, CLAUDE.md).
+- **Bug:** at the reveal call, `VoiceStop` faded out `WhaleAudio` after the component was destroyed. This raised "Blueprint Runtime Error … AudioComponent_1 is not valid (pending kill)"; the fade was skipped and nothing else broke.
+- **Fix:** `VoiceStop` and `VoiceFadeInNow` now run FadeOut / FadeIn only through a `Utilities|IsValid` macro on WhaleAudio.
+  - Added with `create_node` + `break_pins` / `connect_pins`; the FadeOut / FadeIn nodes (AudioComponent) were kept.
+  - Still don't rewrite these two graphs with write_graph_dsl.
+- **`LockMaxSeconds` 25 → 45** (CDO + instance):
+  - The watchdog counts unclamped game time, but the camera timeline uses Dt clamped to 0.04. At low fps the watchdog can fire before the camera ends.
+  - In one PIE run the editor fell to about 3–5 fps: the watchdog fired at lock 25 s while camera time was only 6.8 s.
+  - In a normal run the camera ended at 15.9 s with lock time 23.9 s.
+- **PIE (DebugMoveTest 2, then reset to 0):** reveal call at 5.5 s faded out the still-playing call, with 0 errors. CAM end 15.87 s, unlock OK, and later calls 21–26 s apart.
+
 ### Assumptions and caveats
 
 - The ceiling is taken to be the water surface (z 9306), and the whale is not checked above it.
-- Fish (246 actors) are excluded from the validation sweep.
+- Fish: the old 246 greybox Fish actors were removed on 2026-12-21 (see below); the whale's `ValidationIgnoreActors` is now [] on the instance.
 - The path is shaped for the existing geometry, so neither roll nor scaling was needed.
 - No other cutscene trigger was found along the walk to TRG_WhaleDeck. A real keyboard walk from the tunnel entrance was not tested; only the trigger and the input restore were checked.
+
+## Aquarium fish schools — real fish replace Fish_001..246 (2026-12-21) — BP saved, level NOT saved
+
+- **Backup:** `Saved/Backup/AquaFish_20261221/`. Holds:
+  - `ExternalActors/`: the 247 greybox fish actor packages (Fish_001..246 + the stray `SM_Fish_Greybox`, which was kept in the level).
+  - `oldfish.json` (labels and transforms), CLAUDE.md, BP_WhaleCutscene.uasset.
+- **Level changes (unsaved: the user must save the level):**
+  - The 246 `Fish_###` StaticMeshActors (SM_Fish_Greybox) were deleted.
+  - Placed `AquaFishSchools` (BP_AquaFishSchools) at (99355, 35424, 6000), outliner folder `Aquarium/Fish`.
+  - Whale instance `ValidationIgnoreActors` was set to [] (the 246 fish refs; the other 2 entries were already None).
+- **Asset:** `/Game/LUCID/Aquarium/BP_AquaFishSchools` (Actor). DSL source: `Saved/SWB_work/fish_v1.txt` + `fish_v2.txt` (v2 wins), macro form; var cache `varmap_fish.json`.
+- **Meshes:** the pack's vertex-animated static meshes `/Game/FishForSchoolSystemV2/Meshes/<Species>/SM_*_VA`; the swim is in the material, so there is no skeletal or anim cost. The SK_/Anim_ assets are not used.
+  - Species order (`SpMesh` / `SpScale`): Bonito 1.55, Clownfish 4.0, ClownTrigger 1.55, Cod 1.85, Cowfish 1.55, ElephantFish 1.6, Flagtail 1.4, MoorishIdol 2.0, Perch 1.5, SergeantBaker 1.55, SplendidDotty 4.6.
+- **How it works:**
+  - One InstancedStaticMeshComponent per school (13 ISMs, 129 fish), no collision, no shadows (`bFishShadows`), cull at `CullEnd` 15000.
+  - Each school swims a closed tilted ellipse: `SchCenter`, `SchRad` (a, b, zAmp), `SchWaves`, `SchYaw`, `SchSpeed` (signed, uu/s). It runs all the time from BeginPlay, not tied to the whale.
+  - Every frame the **ISM component** is moved along the loop (1 transform per school). Each fish's local offset (spread `SchSpread` + sway `WanderAmp` 60 / `WanderAlong` 80, yaw ±`WanderYaw` 8, pitch ±`WanderPitch` 4) is batch-updated only every `WanderFrames` 3 frames. Beyond `WanderNearDist` 5000 from the player it uses `FarWanderFrames` 8, and when the ISM was not rendered it uses ×`HiddenWanderMul` 4.
+  - **Whale avoidance:** whale = the BP_WhaleCutscene's whale mesh (bounds centre, smoothed direction), treated as a capsule (`WhaleHalfLen` 750).
+    - A school within `WhaleSoftRadius` 1400 + its reach switches to per-fish mode (`SchoolAvoid`). Each fish is pushed out of the capsule with VInterpTo (`AvoidSpeed` 2.5), rate-limited by `AvoidMaxRate` 1600 uu/s and capped at `AvoidMax` 1400.
+    - There is a hard floor at `WhaleHardRadius` 650. Fish turn toward their actual motion (`TurnRate` 5), and the school returns to cheap mode once the push has decayed.
+  - **Tunnel:** `BuildTunnelGrid` line-traces SM_Aqua_Tunnel (complex) at BeginPlay into a 70×31 grid of 150 uu cells (`GridOrigin` 93800, 31600; 286 tunnel cells). It also logs a `MAP` when `bDbgMap` is on.
+    - `TunnelPush` sends a displaced fish that enters a tunnel cell (±`TunnelMargin` 200) within z `TunZLo` 6700 … `TunZHi` 7240 back out vertically, on the side its school's base point is on, so it never crosses through the tunnel.
+- **Schools** (13; centre, a/b/zAmp, speed): see `SchCenter` etc. on the CDO.
+  - On 12-21, Dotty_S → (101600, 35600, 6130), Flagtail → (98400, 34950, 7750) and Elephant → (98800, 34500, 5050) were moved off the whale's **intro** path (they were 60–450 from it).
+  - Offline check script: scratchpad `relo2.py` (not kept). It uses the whale intro + loop points and the tunnel MAP.
+- **Debug (all off on CDO and instance):**
+  - `bValidate`: sphere traces along every school path at BeginPlay, logs `VALIDATE`.
+  - `bLogPerf`: every `PerfLogSeconds`, logs `perf`: avgMs/maxMs of the BP tick, avoidSchoolFrames, minWhaleGap, hardPush, tunPush, clrHits.
+  - `bDbgClear`: every 0.2 s, line traces each displaced fish from its base, logs `CLR HIT`.
+  - `bDbgMap`. Log prefix `[LUCID] FISH`.
+- **PIE (whale DebugMoveTest 2, then reset to 0):**
+  - Compile 0/0 (warnings as errors). `VALIDATE` 0 hits on all 13 schools.
+  - Through the intro, rise and loop: minWhaleGap 868 (fish to whale axis), hardPush 0, clrHits 0, tunPush 18.
+  - BP tick about 0.5–1.0 ms avg for 129 fish, ≤ 3 ms max in normal frames. An earlier per-fish-every-frame version cost 4 ms; spikes of 5–6 ms only appeared in editor hitch frames.
+  - No BP runtime errors. The whale cutscene ran as before (intro done 14.23 s, CAM end 15.8 s).
+- **Caveats:**
+  - Not checked by eye. The VA swim phase may look in sync inside a school, and scales were picked from mesh lengths (Clownfish 11 uu and Dotty 8 uu are ×4–4.6).
+  - Schools near the surface (ClownTrig, Cowfish, Bonito_H) and the big Bonito_D ring still pass within ~550–900 of the whale's path, so they scatter when it passes (by design: no hard pushes).
+  - The level must be saved by the user, or the deletions and the new actor are lost.
+### Schools along the tunnel glass, near + far (2026-12-21, v3) — BP saved
+
+- **Backup:** `Saved/Backup/AquaFish_Glass_20261221/` (BP uasset, CLAUDE.md, fish_v2.txt). DSL: `Saved/SWB_work/fish_v3.txt` (read after v1 + v2).
+- **Glass shape** (complex traces, `DbgGlassMap` / `DbgGlassSide`, `bDbgGlassMap`):
+  - West vault x 94,400–98,300: full glass, walls at y 35,189 / 35,658, roof top z ≈ 7,155 (frame up to 7,189).
+  - East strip x 98,400–103,000 and the N–S leg (walls x 103,106 / 103,542, y 31,924–35,100): only a low glass strip at the walls (z ≈ 6,850–6,900); from above the first hit is the floor at about 6,810 (no roof).
+  - The deck bulge x 99,950–100,700 reaches y 34,980–35,870.
+  - The whale loop crosses over the vault at x ≈ 95,400, z 7,975.
+- **6 new schools** (indices 13–18; 59 fish, total 188 in 19 ISMs). Each loop's near side runs about 200–300 from the glass and its far side about 600–750 from it:
+
+  | # | School | Species | n | Centre | a / b / zAmp |
+  |---|---|---|---|---|---|
+  | 13 | VaultOver | MoorishIdol | 9 | (97050, 35424, 7480) | 1150 / 330 / 40 |
+  | 14 | VaultS | Flagtail | 10 | (96300, 34640, 6980) | 1700 / 260 / 90 |
+  | 15 | VaultN | Clownfish | 14 | (96700, 36270, 6950) | 1500 / 250 / 70 |
+  | 16 | LegE | SplendidDotty | 14 | (104050, 33500, 6920) | 1300 / 120 / 70, yaw 90 |
+  | 17 | LegW | Cowfish | 6 | (102560, 33300, 6950) | 1200 / 250 / 80, yaw 90 |
+  | 18 | EastS | ClownTrigger | 6 | (101950, 34650, 6930) | 750 / 240 / 60 |
+
+  - VaultOver passes just over the roof; the other five run beside the walls.
+  - The old Flagtail school (index 4) was raised to z 7950 to make room above the vault.
+- **Glass-safe whale push:** `TunZHi` 7240 → 7200, `TunnelMargin` 200 → 100.
+  - A fish from a school beside the glass (its base inside the tunnel height band) is no longer snapped up or down.
+  - `TunShrink` / `TunTry` keep 50 / 25 / 0 % of the sideways push and turn the rest into vertical motion away from the whale, so a fish caught between the whale and the glass still escapes.
+  - Schools above or below the glass keep the side-preserving vertical snap.
+- **PIE (whale DebugMoveTest 2, then reset to 0):**
+  - Compile 0/0. `VALIDATE` 0 hits on all 19 schools, after moving the new ones out by 80–150 from the first try (the frame sticks out past the glass).
+  - 3 runs: hardPush 0 (an earlier run without TunTry had 7 hard pushes and a closest gap of 578), minWhaleGap 850–1,117, clrHits 0. The whale cutscene was unchanged (intro done 14.24 s, CAM end 15.85 s).
+  - BP tick about 0.9–1.6 ms average for 188 fish.
+  - The editor sometimes slowed as a whole (dt pinned at 0.05). In those frames the same fish work measured 7–20 ms; the `SPIKE` log showed only 1–3 schools were avoiding the whale at the time.
+- **Found during this test:** BP_WhaleCutscene `VoiceStop` called FadeOut on `WhaleAudio` after the component was destroyed ("pending kill"). Fixed the same day; see "Whale voice IsValid guard" below.
+- **DSL gotchas found:**
+  - BreakHitResult must bind named outputs (`(bind (hb hi htm hd hl hip hn hin hpm ha) (Collision|BreakHitResult h))`).
+  - `GetAccurateRealTime` returns (int Seconds, double PartialSeconds), so time it in two small functions.
+  - `AssetTools.read_file` fails above about 80 KB.
+  - `SceneTools.trace_world` uses simple collision and misses the tunnel.
 
 ## SheepWolfBeat — the sheep wakes and runs, then the wolf appears (2026-12-13)
 
@@ -535,3 +761,130 @@ Method: Blueprint only, edited over MCP. The whale cutscene was not touched. Sin
   - run14 (Dz 300): wait 2 released at player y 699, z 1040, still on the platform → too early, hence `WaitReleaseMaxDz`.
   - run16 (Dz 100): wait 1 released at GB_03 as before. Wait 2 released as the player dropped down to GBT_04 (y 619, z 879, dz 99), sheep 1298 away → Turn180 → run → ARRIVE → VANISH → HUNT → dark reveal (lights 0 0 0, lux 0) → StartChase → killcam. No BP errors.
 - **v7 caveats:** not tested with a real keyboard. If the release should fire only once the player has landed, lower `WaitReleaseMaxDz` to about 60.
+
+### v8: liminal set (ideas 1+2+3+4+5+6+8) + wolf size restore (2026-12-16) — done, BP saved 16:5x (WolfHunt/audio saved by the user 16:31)
+
+- **Backup** before v8: `Saved/Backup/SheepWolfBeat_v8_20261216_152121/` (BP, WolfHunt.uasset, CLAUDE.md, dsl/).
+  - `WolfHunt_v7_state.json` there holds every WolfHunt key, range and active flag changed below.
+- **DSL source:** `Saved/SWB_work/swb_v8_add.txt` (read after v2..v7).
+- **Sounds (synthesized, no music):** `Saved/SWB_work/liminal_synth.cs` → wavs in `Saved/SWB_work/audio_src/` → auto-imported to `/Game/LUCID/HouseGB/SheepWolfBeat/Audio/`:
+  - `S_SWB_FluoHum` (4 s loop, bLooping, PlayWhenSilent), `S_SWB_RelayOff`, `S_SWB_LightOn`, `S_SWB_Hoof_01..04`, `S_SWB_BreathBehind`, `S_SWB_Claws` (unused).
+  - Attenuation: `ATT_SWB_Hum` (inner 120, falloff 1300, linear) and `ATT_SWB_Room` (inner 150, falloff 3000, natural) — duplicates of HorrorEngine ATT_General.
+  - Swap any of them via the `SheepWolf|Liminal` variables (`LimHumSound`, `LimRelaySound`, `LimLightOnSound`, `LimHoofSounds`, `LimBreathSound`).
+- **WolfHunt re-key** (frames, 60 fps, t = (f−381)/60):
+  - Lights (constant keys, KeepState): C/SpotLight6 381:1000 → 417:0, 759:300 762:30 764:300, 837:0. B/SpotLight5 381:1000 → 453:0, 891:220 894:25 896:220, 951:0, 993:300 996:40 998:300 (stays). A/SpotLight 381:1000 → 489:0.
+  - Wolf Location.Y (constant): 381:−2809, 861:−2400, 969:−2126 — it only moves while all lights are 0.
+  - Walk section deactivated (bIsActive false; wolf idles via ABP). Howl 1053–1225 (weight keys 1204:1 → 1224:0). VO P_Fuck_Cue 789–1166. Playback 381–1225. Visibility section 0–1300.
+  - **Muted for silence (bIsActive false, reversible):** master audio `_5` (Slow_Cinematic_Horror_Build_Up), `_1` (Spider_Scene_Cue), and SFX_Spider_Monster_03 binding section. Jacket foley kept. Re-enable with set_properties `bIsActive true` on those sections.
+- **BP (bLiminal, default true):**
+  1. Edge look: wait index 2 at (183500, −2750, 730) (`WaitPointLocs[2]`), min hold `WaitMinHold[2]` 2.6 s; released by player within 1650 (dz ≤ 100) or by HuntStart. Then walks at `LimExitSpeed` 90 (walk clip).
+     - Hooves every stride (48 walk / 85 run) from wait 2 on. While walking out, the sheep is hidden when EstimateLux < VanishLuxThreshold **and** > `LimSwallowDist` 450 from every RevealLight (EstimateLux ignores the dummy spotlights), or at full dark after HuntStart; then `LimHoofGhostSteps` 3 ghost hooves continue along its heading and stop.
+  2. Hum: 3 looping hums at RevealLightLocs from wait-2 release; cut (StopDelayed 0.06) at HuntStart.
+  3. Relay clicks: RelayOff when a RevealLight drops > 50 → < 1, LightOn when it rises < 1 → > 50 (`LimClicks`, from RevealTick).
+  4. Dead silence: eyes off (`bLimEyes` false), growl at `LimGrowlTime` 10.6 s after HuntStart.
+  5. Wolf seen only still: logs `LIM wolf moved in dark` / `LIM MOVELIT` (must be 0).
+  6. Behind lights: from `LimBehindStart` 2.9 s, DimLights outside `HuntDarkRadius` of the aim and within `LimBehindMaxDist` of the player drop to × `LimBehindMult` 0.35 with a relay click, spreading at `LimBehindSpeed` 2500 uu/s.
+  8. Breath: `S_SWB_BreathBehind` at 3.0 s, 180 behind the camera, 40 below.
+- **Wolf size restore:** the chaser was ×4 on 12-15 (eye z ≈ 1015) but ×1 on 12-16 (eye z ≈ 803). The placed BP_WolfChaser2 has no scale override any more (lost around the 12-15 20:00 merge that replaced BP_WolfChaser with the teammate's version).
+  - Fix without touching others' assets: `ApplyChaserScale` sets the chaser CharacterMesh0 RelativeScale3D to `ChaserMeshScale` (Wolf category, 4; 0 = leave as is) once refs bind. Log `WOLFSCALE`.
+- **Logs:** `LIM hum start/stop`, `LIM click on/off i=`, `LIM swallowed`, `LIM sheep hidden`, `LIM hoof ghost`, `LIM behind off`, `LIM breath`, `LIM wolf moved in dark`, `LIM MOVELIT`, `LIM WSZ` (chaser mesh bounds every 0.25 s from HuntStart), `WOLFSCALE`.
+- **PIE (DebugMode 3, DbgFollowScale 0.55):** compile 0/0, no SWB warnings/errors.
+  - Waits 0/1 as v7; wait 2 held 12.1 s, walked out, swallowed at lux 0.016 / lampDist 450 (y −2884), 3 ghost hooves.
+  - HuntStart: hum stop; clicks off far 0.63 s, mid 1.22 s, near 1.82 s → wolf shown in full dark (lux 0); breath 3.0 s; behind lights 3.2–4.9 s.
+  - Light-on beats at 6.3 (wolf −2809), 8.5 (−2400), 10.2 (−2126); wolf moved only in the dark (2 moves, 0 MOVELIT). Growl 10.6. Done 14.07 s → StartChase → killcam → LoadLastSave.
+  - WOLFSCALE 1 → 4; eye z 1013.7 (same as 12-15). Mesh bounds ext ≈ (263, 441, 404).
+- **v8 caveats:** sounds are synthetic and not checked by ear; visuals not checked by eye. Not tested with a real keyboard. The instance overrides of `ChaserMeshScale` etc. need a level save by the user to persist (CDO values already work).
+
+### v9: giant-wolf gait fix, head-straight idle, ridge stalk → chase → cliff jump → wolf vanish (2026-12-16/17) — BP saved
+
+- **Backup** before v9: `Saved/Backup/SheepWolfBeat_v9_20261216_181410/` (BP, CLAUDE.md, dsl/).
+- **DSL source:** `Saved/SWB_work/swb_v9_add.txt` (read after v2..v8). Clip measurements: `Saved/SWB_work/v9_measurements.md` (raw `probe_wg*.txt`).
+- **Crash history:** the editor died twice (12-16 OOM inside `write_graph_dsl` of DebugDrive; 12-17 GPU "D3D Device Removed", VRAM 6.8/7.1 GB with an anim editor tab open). The BP was rebuilt from autosave + source; DebugDrive is no longer rewritten (new `DebugRidge` / `GaitProbe` gated from TickBeat).
+- **Why the wolf looked like it sprinted:** BS_WolfChaser_Locomotion (teammate's) is tuned for a ×1 wolf (gallop at 280); the chaser mesh is ×4.
+  - Measured planted-paw speed at rate 1 (×1 → ×4): walk_A1 65 → 260, trot_A1 125 → 500, canter_A1 368 → 1470, gallop_A2 592 → 2370.
+  - So at player run speed (500) the giant wolf trots at rate 1.
+- **Head turned in idle:** every idle clip holds the head sideways (idle_A1 27°, idle_B1 17° the other way, others swing). Walk/trot/canter/gallop are straight (±5°).
+  - `WolfHeadFix` (every frame after HuntStart, `bWolfHeadFix`): measures head yaw from the `Head_Eyeball_L/R` bones vs the mesh, and while the wolf is standing (hunt, or speed < 40) turns the chaser **mesh component's** RelativeRotation yaw by −headYaw (smoothed `WolfHeadFixSpeed` 2/s, max `WolfHeadFixMax` 35°), so the face points along the actor's facing. Moving → offset returns to 0. Runtime only; no asset edited.
+  - Idle clip is now `idle_B1` (smaller twist; matches idle_B_howling and walk_B_end).
+- **Ridge chase (`bRidgeChase`, replaces BP_ChaserBase.StartChase after WolfHunt):** the wolf is driven by SWB (CMC DisableMovement, `SetActorLocationAndRotation` along the trail of positions the player actually ran; no NavMesh needed; ground traced with GroundAt, pitch from front/back probes).
+  - Gait: `RdGait` picks walk/trot/canter/gallop from speed (thresholds = √(refA·refB)·scale, ±8% hysteresis) with rate = speed/(ref·scale) clamped `WolfRateMin` 0.45…`WolfRateMax` 1.6. Refs `WolfRefWalk/Trot/Canter/Gallop` 65/125/368/592 (×1 values; scale from `ChaserMeshScale`).
+  - Phase 1 **stalk:** keeps `StalkGap` 1100 behind (walk/trot only, max 650); if the player stands still > `StalkCreepDelay` 4 s it creeps in at 260 and can catch.
+  - After the player has covered `RidgeChaseStartTrail` 3000: phase 2 brakes, then **roar** (idle_B_howling ×`RoarRate` + growl) for `RoarTime`, then phase 3 **chase**: rubber-band to `ChaseGap` 800 (min 350, max 1250, trot floor), a surge to 560 every ~5–7 s, teammate's ChaseFXStart/UpdateChaseFX/Stop (chase music/breath). Catch at `WolfCatchDist` 520 → `BPChaserBase.Caught` → their killcam → checkpoint.
+  - **Cliff jump** uses the team's CloudRidge marks (positions copied into CDO vectors): entering `CL_TRG_JumpCutscene` box (`RidgeJumpTrigLoc/Ext`) → player movement off, run-up to `CL_TP_JumpTakeoff`, arc (apex 230, 0.95 s) to `CL_TP_JumpLand`, land dip, walk to `CL_TP_PlayerAfterJump`, look back. The wolf skids (gallop_A_end) to `CL_TP_WolfHowl` at the edge, howls (Wolf_Howling_Cue), view blends to `CL_CAM_WolfHowl`; then a black blink (0.15 s out, 0.35 hold) — the wolf is hidden/collision off — view returns, fade in, player free.
+- **Debug:** `bDbgGaitProbe` (teleport + play `DbgProbeAnims` clip by clip, logs `WG` bone offsets), `bDbgRidge` (after HuntDone drive the player along `DbgRidgeRoute` at `DbgRidgeRunSpeed` 500 — the pawn's plain walk is 200). Logs: `RDSTART`, `RDPHASE brake/roar/chase`, `RD` (0.25 s), `RDANIM`, `RDCATCH`, `RDJ start/takeoff/land/lookback/blink out/done`, `RDW skid/at edge`, `RDGONE`, `HEADFIX`.
+- **PIE (DebugMode 3 + bDbgRidge, run at 500):** compile 0/0, no SWB runtime errors.
+  - HEADFIX: hunt idle raw −27.5° → mesh offset +27.5°, face-to-player error 1–2° (was 27°). Stalk idle_B1 → offset −14…−16°.
+  - Stalk gap 591–1101 (walk/trot); chase gap 607–1701, mostly trot at rate 0.45–1.4, canter on surges; no catch at 500.
+  - Jump at t 34.7 s of the ridge; wolf at edge 1.7 from the mark; RDGONE; player freed at CL_TP_PlayerAfterJump.
+  - Walking player (200) was caught ~4 s into the chase (intended: the player must run).
+- **v9 caveats:** not checked by eye or ear; not tested with a real keyboard. Sounds are reused (howl, growl, jump/land voice). Only `CL_TRG_JumpCutscene` is used from the team's triggers; their other CL_ triggers have no logic. SWB/chaser are spatially loaded — they stayed loaded across the ridge in PIE. The trot→canter band 800–926 plays trot slightly fast.
+- **v9b (2026-12-17, evening): smooth chase, head fix off.**
+  - The user fixed `idle_A1` in the animation itself (head now −3°). `bWolfHeadFix` = false (code kept), `AnimWolfIdle` = idle_A1 again. idle_B1 / the howl clips still hold the head turned (−17° / rest pose).
+  - **Why it stuttered and slid:** the wolf's position was snapped onto the player's 40 uu trail polyline every frame while the body yaw turned separately (rate-limited), so it crabbed sideways at corners; speed chased a jittery player-speed estimate (gain 1.5), and gaits flipped back and forth.
+  - `RdMoveWolf` is now a steering model: a carrot advances along the trail at the wolf's speed (`RdWS` / `RdRefPos`); the wolf turns toward the trail point `WolfLookAhead` 450 ahead (proportional `WolfTurnGain` 5, capped by `WolfTurnRate` and lateral accel `WolfMaxLatAccel` 1800) and **moves along its own heading**, with a small pull to the carrot (`WolfTrackGain` 1.5). Target speed is low-passed (`WolfSpeedSmooth` 1.5/s; skipped in the jump phase); player-speed estimate `WolfPSpdSmooth` 2/s; `ChaseGain` 0.9.
+  - Gait: minimum `WolfGaitMinTime` 0.8 s per gait (except to/from idle); play rate eased with `WolfRateSmooth` 5 (set directly on a new clip). `WolfRefTrot` 135 (front paws 493, hind 586 in place → compromise).
+  - Edge: the last stretch goes straight at `CL_TP_WolfHowl` with braking from the real distance (it used to orbit and overshoot); the jump sequence no longer waits forever for the wolf (falls back after lookback + stare + 4 s).
+  - Catch now also needs the trail gap < `WolfCatchDist` + 150 (switchbacks made the straight-line distance < 520 while the wolf was 580 behind on the path). `ChaseSurgeGap` 650.
+  - **PIE (DebugMode 3 + bDbgRidge, player 500):** compile 0/0, no SWB errors. Crab angle (move dir vs body) p50 0.5°, p95 9° (was up to ~60° at corners). Speed spikes > 1500 uu/s²: 1 (the final stop at 195 uu/s at the edge, during the skid clip). Yaw rate p95 50°/s. Chase gap 698–2297, no catch at 500. Flat-ground planted front paw drift p50 75 uu/s at ~500 (≈15%). Edge stop 6 uu from the mark; RDGONE; player freed.
+
+### v10: relentless chase — no stalk, walking or standing gets caught (2026-12-18) — done, BP saved
+
+- **Request:** the wolf walked after the player, stopped when the player stopped, and early on a walking player could escape. It is a chase scene: the player must sprint for their life.
+- **Cause (from the user's real play log 12-18):** phase 1 "stalk" lasted until the player had covered 3000 uu (~15 s at a walk). It held 1100 back, matched the player's speed (so it stopped when they stopped) and only crept in after 4 s idle. Then brake + roar stood still ~2 s. In chase the rubber band held 800 behind at any player speed.
+- **Backup** before v10: `Saved/Backup/SheepWolfBeat_v10_20261218_105015/` (BP, CLAUDE.md, `dsl/` = RidgeStart, RidgeTick, RdChase, RdGait before v10).
+- **DSL source:** `Saved/SWB_work/swb_v10_add.txt` (read after v2..v9; the expander now skips `;` comment lines). Rewritten graphs: RidgeStart, RdChase, RdGait, RidgeTick.
+- **How it works (`bRelentless`, Ridge category, default true; false = v9 stalk → roar → chase):**
+  - RidgeStart goes straight to phase 3 (WolfHunt already ends on the howl). The wolf stands for `ChaseStartDelay` 1.2 s (idle), then launches (`RDLAUNCH`, ChaseFXStart).
+  - Target gap `RdGapT` shrinks from `ChaseGapStart` 750 to `ChaseGapEnd` 650 over `ChaseGapShrinkTime` 20 s. Surges pull it in by `ChaseSurgeDrop` 120 (not below `ChaseSurgeGapMin` 620).
+  - Speed target = player speed + ChaseGain·(gapE − target), clamped `ChaseMinSpeed` 350…`ChaseMaxSpeed` 1250. **gapE = min(trail gap, straight 2D distance)**, so on switchbacks the wolf doesn't close inside the catch radius while still "far" on the trail (in the first v10 run a sprinter was caught at trail gap 701 / straight 516).
+  - **Lunge:** after `ChaseLungeGrace` 2 s, if the player's smoothed speed < `ChaseLungePv` 300 (walking/standing) and gapE < `ChaseLungeGap` 1000, the speed target is at least `ChaseLungeSpeed` 650 (`RDLUNGE`).
+  - Catch also fires when the player is **in front of the wolf** (dot(wolf heading, to player) > `WolfCatchFrontDot` 0.5) within WolfCatchDist 520 and |dz| < 350, even if the trail gap is longer (a player running back past the wolf).
+  - RdGait: idle only before launch; after launch the chase gait floor (`ChaseMinGait` trot) holds.
+- **Player numbers (pawn CDO, read only):** Run Speed 500, Walk Speed 250, Stamina 500, Stamina_DrainRate 0.1, RechargeRate 1, RechargeDelay 3. The real sprint in the user's log was ~427 uu/s, walk 200.
+- **PIE (DebugMode 3 + bDbgRidge):** compile 0/0, no Accessed None / runtime errors.
+  - Standing still: launch 1.2 s → caught at 1.69 s.
+  - Walking (200): lunge → caught at 3.3 s (2.1 s after launch).
+  - Sprinting (debug drive, measured 450–780 uu/s on the ridge): never caught; straight gap ~600–870 (avg 690), trot rate 1.0–1.5; reached `CL_TRG_JumpCutscene` at 29.2 s → jump → RDGONE → player freed.
+- **Logs:** `RDSTART relentless=`, `RDLAUNCH`, `RDLUNGE`, `RDSURGE`; `RD` now has `gapE`, `gapT`, `d2`, `front`.
+- **v10 caveats:**
+  - Not tested with a real keyboard. The debug drive ran faster than the user's real 427 sprint; the controller follows the player's speed, so a 427 sprinter should hold the same gap, but this is not measured.
+  - The rubber band means a sprinter never gains distance; any slowdown below ~300 for > ~1–2 s is a catch. Stamina was not measured in play. If it runs out before the jump (~30 s of sprint), raise `ChaseGapEnd` or lower `ChaseLungeSpeed`.
+  - At 700–800 uu/s the wolf is still in trot at rate ~1.5 (the trot→canter switch is at ~960). It may look busy; lower `WolfRateMax` or move the canter switch if so.
+  - Reaction window after WolfHunt: the wolf starts 591 away (catch 520), so a player who doesn't move within ~1.5 s is caught. Raise `ChaseStartDelay` to be kinder.
+  - Instance values were set with set_properties but the actor package isn't saved; the CDO holds the same values.
+
+
+## CloudRidge sheep CL_Sheep_00..06: faster than the player + cliff jump with jump anim (2026-12-17) — done, BP saved
+
+Method: Blueprint only, over MCP. Asset `/Game/LUCID/CloudRidge/BP_CL_Sheep` (the team's BP; the 7 placed instances in outliner `CloudRidge/Sheep` were not moved or duplicated, no mesh/anim asset edited).
+
+- **Backup** before this change: `Saved/Backup/CL_Sheep_Jump_20261217_225146/` (BP uasset as on disk 22:48 — git already showed it modified —, CLAUDE.md, `dsl_EventGraph.txt` / `dsl_UserConstructionScript.txt` = the original graphs, `clsheep_paths.json`).
+  - Revert: close the editor and copy the uasset back, or paste `dsl_EventGraph.txt` back with `write_graph_dsl` (the original logic was only an EventTick).
+- **DSL source:** `Saved/SWB_work/clsheep_v1.txt` (macro form; `$Var`, `set!`, `call`, `log`). Id cache `varmap_cls.json`. Tail data `clsheep_taildata.json`, obstacle samples `clsheep_obs.json`.
+- **Original behaviour (kept):** state 0 waits for player x > `ScareX` (186500) → Delay → StartleAnim → run along the instance's own `Path` spline with weave (`Weave`, `Phase`) → idle. Reset when the player goes back below ScareX−1500. Per-instance MaxSpeed/Delay/Phase still used.
+- **Speed:** target = player top speed (CMC MaxWalkSpeed, min `PlayerSpeedFallback` 500) × `SpeedMul` 1.12 × clamp(MaxSpeed/860, 1±`SpeedVar` 0.05) → 532–588 at player 500 (1.06–1.18×). `RunAccel` 1100, `StopDecel` 700 (brakes to the stop point).
+- **Path tail (runtime, CDO arrays):** the team's splines ended on the plateau before the cliff. `BuildTail` matches the spline end to `TailEndRef[i]` (≤250), removes `TailCut[i]` end points and appends `TailPts[TailOfs[i]..TailOfs[i+1])` (world, traced ground z) — lanes across the gap and stop points:
+  - s0 (198950,−2245), s2 (198960,−2080), s3 (199000,−1470), s5 (199000,−2445) stop beside the landing; s1 (200150,−1620), s4 (200150,−2120), s6 (200350,−1850) run on through the rock corridor toward the door.
+  - Lanes y: s0 −2180, s1 −1730, s2 −2060, s3 −1280 (north of SM_CL_Sign), s4 −1950, s5 −2300, s6 −1840.
+- **Jump:** `SM_CL_GapFence` (x 197634–197646, 105 tall, whole width) stands at the edge, so the sheep leap fence + gap in one jump, like the player's cutscene jump (apex 230, 0.95 s).
+  - Takeoff/landing = first path crossing of `JumpTakeoffX` 197400 / `JumpLandX` 198480 (searched in BuildTail). Air time `JumpAirTime` 1.2 s → ~905–925 uu/s; speed bursts to that over `JumpRunup` 500 before takeoff.
+  - Arc: z = path z + 4·`JumpApex`(200)·u(1−u); pitch = atan of the arc slope × `JumpPitchScale` 0.35. `bAir` is re-tested after the step, so a low-fps frame never poses past the landing.
+  - **Anim:** `AnimJump` = Anim_Sheep_Jump_Run_IP, scrubbed by distance (montage rate 0, `MontageSetPosition`): run-in part until takeoff at clip `JumpClipTakeoff` 0.47 s, air part stretched over the air time up to `JumpClipLand` 1.24 s, then landing part at run speed until `JumpClipRunAt` 1.8 s → back to run. Clip times measured from hoof bones (probe: front hooves leave ~0.32–0.47, touch down ~1.18–1.24).
+- **Run/walk/idle anims:** montage crossfades (`PlaySlotAnimationasDynamicMontage` on DefaultSlot, single-node instance). Run_F_IP rate = speed/`RunAnimRef` 295 (stance speed measured −266…−300 uu/s at rate 1), clamp 0.5–2.4; Walk_F_IP below `WalkRunSwitch` 150 (ref 53); `AnimEndIdle` Idle_2 at the stop. The old rate (speed/650) made the feet slide.
+- **Separation (`bSeparate`, no sheep runs through another):** CL_Sheep_04 and 06 share a long stretch of path (x 190000–194700) and 04 is faster; before this it ran through 06 (2.7 uu apart).
+  - Each sheep reads the others' SkeletalMeshComponent (position; mesh right vector = body forward) and their speed from movement since its last frame (a BP can't read its own vars on another instance in DSL).
+  - Other ahead within `SepDist` 320 and lateral < `SepLat` 140 (`SepLatStill` 70 if it is standing): speed cap = its along-track speed + `SepGain` 2.5·(gap − `SepMin` 200). Crossing/head-on: only the sheep with the larger spawn key (x+0.001y) yields.
+- **Ground:** line trace snap within `GroundSnapTol` 60 of the path z; box sweep `RtCheck` every 50 uu (`RtBoxHalf` 55,22,28, bottom 30 above the feet) logs `RTHIT`.
+- **Logs** `[LUCID] CLS`: `TAIL` (match, jump distances, takeoff/land points), `ANIMINIT`, `ANIM`, `TAKEOFF`, `LAND` (air time, clip time), `STOP` (rtHits, sepF = frames capped by separation), `RTHIT`, `RESET`, `TRIG`; per frame `F` when `bLogFrames`.
+- **Debug:** `bDbgProbe` (plays `DbgProbeClips` at `ProbeRate` and logs hoof bones, `P`), `bDbgDrive` (on one sheep: drives the player along `DbgRoute` at `DbgRunSpeed` 500, logs `DBG`). Both false on the CDO/instances; set them only on PIE actors.
+- **PIE (player driven along the ridge at 500; 5 runs, the last two at ~5–10 fps):** compile 0/0 (warnings as errors), no Blueprint runtime errors.
+  - All 7 `TAIL` matched (dEnd ≤ 0.52). Takeoff x 197401–197441, landing x 198482–198554 on ground (z 2530), air 1.19–1.27 s, apex z 2730 (fence top 2635).
+  - `RTHIT` 0 for all 7 (≈220–290 sweeps each, fence included). All 7 reached their stop points.
+  - Cruise speed / player: 1.15, 1.07, 1.17, 1.06, 1.12, 1.18, 1.06 (s0..s6). Run anim rate 1.8–2.0.
+  - Closest two sheep: 142.6 uu centre-to-centre (04 following 06, ~26 uu nose-to-tail); sepF 04: 86–193 frames.
+- **Caveats:**
+  - Not checked by eye; not tested with a real keyboard (bDbgDrive drives input). The run anim at rate ~2 and the 0.3 s burst before takeoff (to ~910 uu/s, rate capped 2.4) may look busy.
+  - The first ~0.3 s after the startle still snaps the yaw from the placed facing onto the path (RInterp 6 — same as the original).
+  - Instance values were set on all 7 placed sheep with set_properties, but the actor packages can't be saved over MCP. The CDO holds the same values, so it works either way; save the level to keep the instance copies.
+  - The tail data is tied to the current spline ends (`TailEndRef`); if someone edits a sheep's Path end by more than 250 uu, `TAIL nomatch` is logged and that sheep runs its original path without the jump.
+  - Removed unused vars from the first draft: JumpMode, JumpStartLead, JumpStartTakeoffFrac, JumpLandRate, JumpLandRunTime, AnimJumpStart/Air/Land, JumpRate, LandT, WPos, WFwd, SepCone, TailJF.
