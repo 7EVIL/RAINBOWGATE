@@ -72,3 +72,9 @@ Plugins/*/Intermediate/*
 
 # Cache files for the editor to use
 DerivedDataCache/*
+
+# Precompiled editor binaries for the game module (teammates without Visual Studio)
+!Binaries/Win64/
+Binaries/Win64/*
+!Binaries/Win64/UnrealEditor-RainbowGate*.dll
+!Binaries/Win64/UnrealEditor.modules

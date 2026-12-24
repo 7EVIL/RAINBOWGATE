@@ -17,3 +17,6 @@
 *.ma filter=lfs diff=lfs merge=lfs -text
 *.dna filter=lfs diff=lfs merge=lfs -text
 *.zip
+
+# Precompiled editor binaries
+*.dll filter=lfs diff=lfs merge=lfs -text

@@ -82,6 +82,13 @@
 			"Enabled": true
 		}
 	],
+	"Modules": [
+		{
+			"Name": "RainbowGate",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	],
 	"TargetPlatforms": [
 		"Windows"
 	]
