@@ -1028,3 +1028,102 @@ Method: Blueprint only, over MCP. No team BP, mesh, anim or placed actor was edi
 - The mix was measured, not listened to. Nobody has played it on a keyboard yet.
 - Clearance in the cage and at the tunnel wall is tight: the tail tip can come 4–16 past the bars or the wall in the worst part of a swing (calculated). Not visible in the screenshots.
 - Low fps in the cutscene (frames over 0.05 s) stretches the picture but not the sound, so a riser can end before its boom.
+
+### v3: Final set, glass that really breaks, real-time cutscene (2026-12-26) — BP + 5 new assets saved, level not saved by Claude
+
+**v3 replaces the v1/v2 glass, route, ram positions and shard code.** Pick-up, retry, catch rule and chase speed are unchanged.
+
+- **Request:** the user put the Final set in the level and moved the `SharkChase` actor a little. The new glass did not break any more; make the cutscene better and more rounded.
+- **Backup** before v3: `Saved/Backup/SharkChase_v3_20261226_125300/` (asset folder, source files, placed actor, CLAUDE.md, `water_ps_before_foam.txt`).
+- **Source:** `Saved/SWB_work/shark_v3.txt` (read after v1 + v2; later definitions win), `shark_bake.py` → `shark_cdo.json` (128 values), `shark_v3_extra.json`, `shatter_mesh.py` → `mesh_src/*.fbx`, shaders `shatter_ps.txt`, `shatter_vs.txt`, `water_ps.txt`.
+
+**Glass**
+
+- Cause: v1/v2 painted cracks and a hole on the old `SM_Shark_CatwalkGlass` with a material. The Final set has separate panels (`SHK_Glass_08..11` along the tunnel).
+- `FindGlass` finds the 4 panels at runtime (first bay centre `PanP0`, spacing `PanLen` 518.333). When a panel first cracks, the real one is hidden and a pre-cut copy (`Pan0..Pan3`) appears in the same place. The set's own actors are not edited.
+- New assets in `/Game/LUCID/Aquarium/SharkChase/`:
+  - `SM_SC_ShatterA` (97 pieces), `SM_SC_ShatterB` (93 pieces), `SM_SC_WaterFall`.
+  - `M_SC_Shatter`: cracks grow with `CrackR`; pieces inside `HoleR1/HoleR2` fly out, fall and lie flat on the floor (vertex shader, no physics). Cracks fade with distance; flying pieces fade within 150 of the camera.
+  - `M_SC_Water`: fine streaks and foam, soft edges.
+- `M_SC_BreakGlass` and the ISM shards of v1 are no longer used (kept).
+
+| Time | Glass |
+|---|---|
+| BOOM 1 (CT 5.6) | Panel 0 cracks, spreading at 6.6 / 7.7 / 8.5 |
+| BOOM 2 (CT 11.4) | Panel 0 shatters (hole 330), panel 1 cracks, water pours in |
+| Chase + 0.45 s | The hole widens to 520 as the shark pushes through |
+| Chase + 0.57 / 0.73 s | Panels 2 and 3 crack beside the runner |
+| Chase + 1.07 s | Panel 3 bursts ahead on the right, with water |
+
+**Other changes**
+
+- The camera, dive, attack path and chase route were rebuilt for the new actor position and set (bay centre y 26088, glass x 101829). The route follows the tunnel bend, then cage, stairs, slide. Rams at labels 4081 / 5831 / 7181, `EndS` 10512.
+- **Real-time cutscene:** `CutTick` now splits a slow frame into up to 6 steps (`CutStep`, step ≤ `MaxDt` 0.05, total ≤ `MaxDtChase` 0.2). This fixes the v2 caveat where low fps stretched the picture but not the sound. It also keeps the 40 s lock watchdog from being reached at low fps (it was at 34 s in one slow run, now 13.3 s).
+- The glass sounds during the first second of the chase were lowered (shatter, ram, debris, cracks, roar), because their sum was well over full scale.
+
+**Tunables:** Glass category: `CrackGlow` 0.17, `WaterGlow` 0.15, `HoleSide` 560, `WidenT` 0.45, `ShardPower` 950. New debug value `DbgCmds` (console commands run at the `DbgShotCT` times instead of screenshots).
+
+**PIE results**
+
+- Compile 0/0 with warnings as errors; no Blueprint runtime errors.
+- Real mouse click (posted to the PIE window) picks the fish at the new spot.
+- Sprint 427: escaped at 23.0–23.3 s, gap ≥ 978. Walking 230: caught at 4.2 s. Standing still: caught at 2.0 s → retry → escaped at 23.3 s.
+- Real clock against cutscene time: BOOM 1 5.61 / 5.61, BOOM 2 11.40 / 11.40, chase start 13.40 / 13.31, with frames of 150–165 ms at the end.
+- Jaw stops at the glass at BOOM 1 (x 101832, glass 101829). No clipping seen in the look-back screenshots for the tunnel, bend and cage.
+
+**v3 caveats**
+
+- Not played by a person, and not listened to. The game mix was **not** recorded this time (that needs the game window in front); the level of the new sounds was only calculated from the source files, with stand-ins for the metal ram, splash and hit sounds.
+- The whole editor sometimes drops to 6–8 fps for 10–30 s while PIE runs, also before the scene starts. The slow frames are CPU time spread over everything (HorrorEngine timers, fish schools, editor UI, Mass); GPU stayed at 12–18 ms. The cause was not found. Windows was on the "Silent" power plan. Not measured in a packaged build.
+- Clearances are tight (calculated): stairs 3, cage side 12, tunnel opening 19, bend wall 32. The stairs were not checked in a look-back run.
+- The user's static `Shark_Swim_3` still stands beside the cage, so two sharks can be seen during the chase.
+- The fish is still the greybox mesh.
+- If the glass panels are moved, update `PanP0` / `PanLen` and re-run `shark_bake.py`.
+
+### v4: red blinking floor lamps, bite sounds, side lunge at the bars, stagger (2026-12-26, afternoon) — BP + MI_SC_LensRed saved
+
+**v4 replaces the v3 ram positions, bite timing and the "`Shark_Swim_3` still stands beside the cage" caveat.** Cutscene, glass, chase speed and catch rule are unchanged.
+
+- **Request:** floor lights red and blinking during the chase, bite and teeth sounds, a shark that lunges at the player but is stopped by the bars where `Shark_Swim_3` stands, and the player staggers on the impact.
+- **Backup** before v4: `Saved/Backup/SharkChase_v4_20261226_142805/`.
+- **Source:** `Saved/SWB_work/shark_v4.txt` (read after v1..v3; later definitions win), `shark_v4_extra.json` (values), `shark_v4_vars.json` (new variables), `shark_synth3.cs` → `audio_src_shark4/`.
+- All existing actors are changed at runtime only, and put back at the end of the scene (`FLOOR lamps back to normal`, `LUNGE shark back at`).
+
+**Floor lamps** (Floor category, `bRedFloor`)
+
+- `FindFloor` collects the point lights `SHK_Light_*` (22) and the lamp meshes (20) inside `FloorBoxC` / `FloorBoxE`. Lamps with `MI_SHK_LensDead` stay dark.
+- The lamps stutter at the first boom, turn red from the broken glass outward (`FloorSpread` 3500 uu/s), then flash as a wave that runs toward the exit, in time with the alarm (`AlarmHz` 1.1, `FloorWave` 1400).
+- Lens slot 1 is swapped for the new `MI_SC_LensRed`. The steel housing (slot 0) also has a "Color" parameter, so don't tint by parameter name on the whole mesh.
+- `FloorRed` is (1, .13, 0): with less green it looks pink under the blue scene grading. `FloorHi` 10, `LensHi` 7.
+
+**Bites**
+
+- The jaw opening was measured from the bones: widest at 0.82 s of the bite clip (`BiteOpenT`), closed at 1.06 s (`BiteSnapT`). The chomp sound has its contact 0.10 s in, so it starts that much earlier.
+- `BiteEvery` 1.7 → 1.3: the chasing shark bites more often.
+
+**Side lunge** (Lunge category, `bLunge`)
+
+- `Shark_Swim_3` is found near `LngFind`. It is moved to a waiting circle in the dark while the screen is covered in the cutscene, and charges when the runner is `LngLead` 560 from the zone.
+- It slams the bars with its jaws shutting on the impact, at its own placed position, bites 4 more times in 2.5 s (`LngHold`, `LngEvery`) with sparks, then swims off along the outside.
+- The first ram of the chasing shark was moved into the cage (route 4081 → 4731) so the two hits don't fall together.
+
+**Stagger** (Stagger category, `bStagger`)
+
+- The player is pushed up to `StgPush` 95 away from the hit (swept, so not through the bars), sways back, and is slowed to `StgSlow` 0.55 for 0.9 s. The view rolls 8°, turns 5° and dips 12. The player keeps control the whole time.
+- Full strength at the lunge, 0.55 / 0.6 at rams 2 and 3 (`RamStag`).
+- The chasing shark eases off meanwhile (`StgEase` 0.72), so a stagger never causes an unfair catch.
+
+**Debug added:** `DbgShotA` / `DbgShotB` (screenshots only in this route range), `DbgYawOfs` (turns the test camera), `JAW` log (with `bLogFrames`).
+
+**PIE results**
+
+- Compile 0/0 with warnings as errors; no Blueprint runtime errors.
+- Sprint: never caught in 5 full runs, escaped at 21.6–23.8 s, smallest gap 936. Lunge hit 510–670 from the player each time.
+- Walking 230: caught at 4.1 s. Stopping inside the cage: caught → retry → the lunge plays again → ran to the end.
+- Lamps and `Shark_Swim_3` were back to normal after the scene.
+
+**v4 caveats**
+
+- **The 7 new sounds are not in use yet.** The wavs (`S_SC_Chomp1-3`, `S_SC_Gnash1-2`, `S_SC_Lunge`, `S_SC_Stumble`) are in the `Audio` folder, but Unreal only imports them when its window is in front. Until then the BP uses `S_SC_Snap1/2`, `S_SC_Clang3` and `S_SC_Swoosh3`, and `SndStumble` is empty. After the import, set `SndChomps`, `SndGnashes`, `SndLunge`, `SndStumble` from `shark_v4_extra.json`.
+- Not played by a person and not listened to. The summed level at the impact was only calculated, with stand-ins for the metal and voice recordings: about 0.5 ms over full scale.
+- The lunge shark uses the placed actor's position. If `Shark_Swim_3` is moved more than a little, check that the head still fits between two cage ribs.
