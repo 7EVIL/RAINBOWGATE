@@ -2,7 +2,7 @@
 
 Project rules live in `AGENTS.md` (no git commit, no stash, back up before editing, Blueprint first, `[LUCID]` log prefix, no fog).
 In this environment the project is at `D:\RAINBOWGATE`, the Unreal MCP is `http://127.0.0.1:8000/mcp` (server `unreal-mcp`), and git is not on PATH
-(`C:\Users\blaxk\AppData\Local\GitHubDesktop\app-3.7.1\resources\app\git\cmd\git.exe`).
+(`C:\Users\blaxk\AppData\Local\GitHubDesktop\app-4.0.1\resources\app\git\cmd\git.exe`).
 
 ## BP_WhaleCutscene rework (2026-12-09)
 
@@ -888,3 +888,143 @@ Method: Blueprint only, over MCP. Asset `/Game/LUCID/CloudRidge/BP_CL_Sheep` (th
   - Instance values were set on all 7 placed sheep with set_properties, but the actor packages can't be saved over MCP. The CDO holds the same values, so it works either way; save the level to keep the instance copies.
   - The tail data is tied to the current spline ends (`TailEndRef`); if someone edits a sheep's Path end by more than 250 uu, `TAIL nomatch` is logged and that sheep runs its original path without the jump.
   - Removed unused vars from the first draft: JumpMode, JumpStartLead, JumpStartTakeoffFrac, JumpLandRate, JumpLandRunTime, AnimJumpStart/Air/Land, JumpRate, LandT, WPos, WFwd, SepCone, TailJF.
+
+## SharkChase — pick up the fish → shark rams the glass twice → chase to the slide (2026-12-24) — saved (v2 below)
+
+Method: Blueprint only, over MCP. No team BP, mesh, anim or placed actor was edited; the existing actors are changed only at runtime.
+
+- **Assets** (all new, `/Game/LUCID/Aquarium/SharkChase/`):
+  - `BP_SharkChase` (parent HorrorEngine `Use`).
+  - `M_SC_BreakGlass` (cracks + hole).
+  - `Audio/S_SC_{Riser1,Riser2,Boom,Crack,Shatter,WaterRush,Klaxon,Fish}`: synthesized, no music.
+- **Placed actor:** `SharkChase` at (101815, 25843, 5727), outliner folder `Aquarium/SharkChase`. Saved in the level by the user on 12-24.
+- **Found at runtime, not edited:**
+  - The nearest BP_SharkChaser to `SharkHome`: hidden, collision off, driven by this BP.
+  - `SM_Fish_Greybox`: adopted as `FishMesh`.
+  - `SM_Shark_CatwalkGlass`: found with a trace, gets a dynamic `M_SC_BreakGlass`.
+- **Backup:** `Saved/Backup/SharkChase_20261224_010246/` (CLAUDE.md + SaveGames). To revert, delete the `SharkChase` actor and the asset folder.
+- **Source:**
+  - Graphs: `Saved/SWB_work/shark_v1.txt` (macro form). Values and paths: `shark_bake.py` → `shark_cdo.json`.
+  - Expander: `expand_local.py`, run with the engine's Python (`D:\UE_5.8\Engine\Binaries\ThirdParty\Python3\Win64\python.exe`). Id cache: `varmap_shark.json`.
+  - Glass shader: `glass_hlsl.txt`. Sounds: `shark_synth.cs`.
+
+### Sequence (cutscene time CT, seconds)
+
+| CT | What happens |
+|---|---|
+| before | The fish has a soft pulsing light, and a dim shark swims past far behind the glass once (`bForeshadow`) |
+| 0 | LMB or E while aiming at the fish: input locked, the hand lifts the fish and turns it |
+| 1.4 | The shark appears far away; the camera notices it at 3.1 |
+| 4.6 | BOOM 1: glass cracks, the player is pushed back and drops the fish |
+| 5.6–8.3 | The shark swims out and turns; the cracks spread twice |
+| 10.4 | BOOM 2: the glass shatters, shards, water rush, red alarm |
+| 10.8–11.4 | The shark bites through the hole, then the camera turns to the escape route |
+| 12.3 | Input is given back → chase |
+
+- **Chase** (about 21 s at the real sprint, 427 uu/s): glass tunnel → cage walkway (the shark swims outside and rams the bars at route 5474 and 6704) → stairs → slide. At `EndS` 11000 the shark slams into the slide mouth and the scene ends.
+- **Rubber band:** the shark's distance along its own path follows the player's route distance minus `GapS`/`GapV` (`ChaseGain` 1.6, speed `MinV` 380 … `MaxV` 1200).
+- **Catch rule:** a player who keeps running is never caught. It needs player speed < `SlowPv` 300 for about 1.5–2 s (`SlowT` pulls the gap in). Then the team's killcam plays.
+- **Retry:** `bRetryInPlace` true restarts at the start of the chase, not at the last save. False = the team's checkpoint load.
+
+### Pick-up (works around HorrorEngine)
+
+- HorrorEngine's `UpdateUseIcon` never sets `UseableValid` for this actor, although an identical trace hits `PickBox`. The cause was not found. So `AimCheck` (called from IdleTick) does its own test:
+  - fish within `PickReach` 215, and the look ray passes within `PickRadius` 50 of the fish (minimum dot `PickCone` 0.5).
+  - While aimed it shows HE's use icon (`SetUseableValid`), brightens the fish, and accepts `LeftMouseButton` or `E`.
+  - It pauses HE's `UpdateUseIcon` timer while aimed and resumes it afterwards. Without that the icon blinked 10 times a second.
+- `EventUse` → `OnPick` is kept as well; OnPick ignores a second call.
+
+### Tunables (categories `SharkChase|…`, CDO = instance)
+
+- Difficulty: `GapS`/`GapV`, `ChaseGain`, `MaxV`, `SlowPv`, `SlowMax` 3.5, `CatchGrace` 1.6, `RamQ`/`RamP`.
+- Look: `FishIdle` 0.3, `FsLight` 7, `AlarmInt` 60, `BoomFlash` 50, `FaceLight` 90, `ExitLight` 60, `CamT`/`CamMode`/`CamOm`.
+- Sound: `VolBoom` 1, `VolAlarm` 0.35, `VolRush` 0.6, `VolRiser` 0.7, `VolVo` 1, `VolFx` 0.8.
+- Switches: `bAlarm`, `bForeshadow`, `bRetryInPlace`, `bPlayOnce`. Lock watchdog: `LockMax` 40 s.
+- The cutscene keys, `EvT` and the baked shark path belong together: change them in `shark_bake.py`, not by hand.
+
+### Debug (all off on CDO and instance)
+
+- `DbgMode`: 1 = auto pick, then run the route at `DbgSpeed`; 2 = same with the pawn's real sprint, logs stamina; 3 = aims at the fish and waits for a real click, then runs; 5 = side view of the shark; 9 + `bDbgProbe` = world and path traces.
+- `DbgStopS` = route distance where the test player stops (0 = stands still until caught, runs after the retry). `bDbgLookBack`, `DbgShotEvery`, `bLogFrames`.
+- Log prefix `[LUCID] SHARK`; the log file is `Saved/Logs/LUCID.log`. Helpers: `Saved/SWB_work/runlog.ps1`, `sheet.ps1`.
+
+### PIE results
+
+- Compile 0/0 (warnings as errors); no Blueprint runtime errors in the final runs.
+- **Real mouse click** (sent into the PIE window): picks the fish from straight on and from an angle right at the ledge. Icon resets while aimed: 57 before the fix, 0 after.
+- **BOOM:** the jaw is within about 70 uu of the glass both times (x 101859–101890, glass 101821).
+- **Real sprint:** 427 uu/s, stamina stayed 500 the whole way, escaped at 21.4 s, never caught.
+- **Standing still:** caught about 2.5 s after control returns → killcam → retry → ran to the end. **Walking (230 uu/s):** caught after about 3 s → retry OK.
+- **Path probe** (sphere 130 along both baked paths): the only hits are the glass at the hole, as intended.
+- **Smoothness:** frame time p50 21 ms, p95 27 ms. Camera turn p95 71°/s; peak 243°/s for a moment at 11.7 s (the turn to the escape route).
+
+### Caveats
+
+- Not tested with a person on keyboard and mouse: the click was real, but the running was driven by the debug mode. Sounds are synthetic and not checked by ear.
+- An existing `BP_ChaserStartTrigger` at (38718, 60283, 190), far from this scene, has this same BP_SharkChaser as its `TargetChaser`. If the player walks through it before the aquarium, it would start the team's chase on the hidden shark. Not tested, not changed.
+- The user's own static shark `Shark_Swim_3` stands beside the cage and is visible during the chase, so two sharks can be seen at once.
+- Seen in passing: BP_WhaleCutscene `VALIDATE` now reports 61 hits near (101445, 33560, 5856) on the intro path. The level geometry changed since 12-21; not touched here.
+
+### v2: continuous dive, chase inside the cage, steady speed, full sound (2026-12-24, afternoon) — BP + audio saved
+
+**v2 replaces the v1 sequence times, rubber band, catch rule and sound values above.** Pick-up, retry and the debug basics are unchanged.
+
+- **Backup** before v2: `Saved/Backup/SharkChase_v2_20261224_123439/` (asset folder, CLAUDE.md, all source files).
+- **Source:** `Saved/SWB_work/shark_v2.txt` (read after `shark_v1.txt`; later definitions win), `shark_bake.py` → `shark_cdo.json`, `shark_v2_extra.json` (sound refs and volumes), `shark_synth2.cs` (sounds).
+- **Level:** the user saved the placed actor on 12-24 at 02:38 (`__ExternalActors__/LUCID/Level/LUCID/A/P2/YXFCJZ5PKGRFI97E0QQJ92.uasset`). It stores no variable overrides, so it takes the v2 values from the BP CDO, whether or not the level is saved again.
+
+**What the user asked for, and what was done**
+
+| Request | Cause | Fix |
+|---|---|---|
+| Mesh was lowered in BP_SharkChaser, parts poke through the glass | v1 assumed the old mesh offset; the bite clip also pushes the snout 40–100 past the glass | `MeshZ` is read from the mesh at runtime, so all shark positions are the mesh origin. `GlassGuard` measures the jaw bone every frame and holds the snout at `GlassX` + 3 until the glass breaks |
+| Shark should come into SM_Shark_Cage | v1 path ran outside the cage | New path inside tunnel → cage → stairs, scale 1.05 → 0.95 in the cage (`ScaleTube` / `ScaleCage`) |
+| Shark sometimes stopped following | v1 speed followed the player's speed down to 0 | Speed = `CruiseV` 430 + `CruiseGain` 0.35 × (gap − `CruiseGap` 1000), limited to 400–560 |
+| Shark despawned and teleported at pick-up | v1 hid it and started a new path | It is always there: patrols behind the glass, dives below the sill, comes back up from the deep |
+| Full sound | | 33 new synthesized sounds + 3 existing roar recordings |
+
+**Sequence** (CT, seconds)
+
+| CT | What happens |
+|---|---|
+| before | The shark circles outside the glass (`PatC`, `PatR`, `PatSpeed` 640) |
+| 0–2.6 | Pick-up. The shark dives on from where it is, in the direction it was swimming (`DvP1` = position + 1.5 s × velocity, limited to `DiveMin`/`DiveMax`), and is out of sight by about 1.7 |
+| 2.6–4.8 | Hidden below the sill; the offset to the baked path fades out over `DiveDec` 1.9 s |
+| 5.6 | BOOM 1 |
+| 11.4 | BOOM 2, glass breaks |
+| 13.3 | Input back → chase |
+
+- **Chase:** `ChaseGrace` 1.2 s start delay. Rams at route label 2960 / 5150 / 7250. At the slide the shark slams and thrashes, and is hidden only once the player is far away.
+- **Catch:** jaw closer than `CatchJaw` 235, or gap < `CatchGap` 560.
+- `MaxDtChase` 0.2: in the chase the time step may be larger than in the cutscene, so the shark does not fall behind at low fps.
+
+**Sound** (`Audio/S_SC_*`, attenuation `ATT_SC_Shark`: inner 450, falloff 5200)
+
+- Before: underwater ambience, distant groans, a whoosh when the shark passes.
+- Cutscene: dive, two risers timed to the booms, glass stress and cracks, two different impacts, ear ringing, water blast, glass debris, heartbeat.
+- Chase: low pulse bed, body rush, tail strokes, roars (synth + crocodile recordings), jaw snaps, metal scrape and clangs in the cage, final slam.
+- Volumes: `VolBoom` 0.92, `VolRiser` 0.85, `VolFx` 0.8, `VolShark` 1, `VolAmb` 0.6, `VolGroan` 0.7, `VolHeart` 0.6, `VolBed` 0.55, `VolScrape` 0.7.
+- No longer used: `S_SC_Boom`, `S_SC_Crack`, `S_SC_Riser1`, `S_SC_Riser2` (kept).
+
+**Debug added** (all off on CDO and instance)
+
+- `DbgMode` 6 = cutscene seen from the side at the glass (`DbgCam`).
+- `bLogSnd` logs sound events.
+- `bDbgRec` records the game's mix to `Saved/BouncedWavFiles/shark_mix.wav`. The game window must be in front, or the file is silent.
+
+**PIE results**
+
+- Compile 0/0 with warnings as errors. No runtime errors from this BP; the only warnings are `BP_WaterSim_V2_Local` divide-by-zero.
+- Glass: snout at x 101824 at both booms (glass 101821), checked in the log and in side-view screenshots.
+- Continuity: no position jumps in the cutscene in any run; the shark leaves the patrol at about its patrol speed.
+- Dive turn rate: picking up while the shark passed the glass made it spin at 540°/s. After the fix the simulated maximum in view is 54°/s over 36 patrol phases. One PIE run at that phase confirmed it (peak 231°/s, at 3.5 s, out of sight).
+- Real sprint (427): shark 427–519 after the first 3 s, gap 992–1254, never caught, escaped at 24.4 s.
+- Walking (230): caught at 3.6 s; the shark never went below 400 after launch. Standing still, after a real mouse click: caught at 2.0 s (with the earlier 0.9 s grace) → killcam → retry → ran to the end.
+- Mix: samples at full scale 5330 → 7 in the whole scene.
+- Frame time p50 18 ms, p95 24 ms.
+
+**v2 caveats**
+
+- The mix was measured, not listened to. Nobody has played it on a keyboard yet.
+- Clearance in the cage and at the tunnel wall is tight: the tail tip can come 4–16 past the bars or the wall in the worst part of a swing (calculated). Not visible in the screenshots.
+- Low fps in the cutscene (frames over 0.05 s) stretches the picture but not the sound, so a riser can end before its boom.
