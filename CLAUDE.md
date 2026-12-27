@@ -1241,3 +1241,48 @@ Method: Blueprint only, over MCP. Request: put the `Player` skeletal mesh on the
 - Not played by a person. Movement came from the debug drive and the shark's sprint test, not from a real keyboard.
 - The wolf chase was not run again. Its ~30 s sprint should use about 70 of the 100 stamina (calculated). At 0 the pawn drops to a walk for 3 s.
 - With the CPU throttled (see the SharkChase v3 caveats) PIE runs at about 5 fps, so foot-slip samples were taken in short runs.
+
+### Natural hands, crouch and sneak in the style of Outlast (2026-12-28) — pawn, BP_PlayerBody and ABP_PlayerBody saved 05:29
+
+- **Request:** the hands looked unnatural when crouching and looking down, and worse when walking crouched. The user wants a feel like Outlast.
+- **Backup** before this change: `Saved/Backup/PlayerBody_Hands_20261228_045837/` (pawn, the PlayerBody assets, CLAUDE.md, `src/`).
+- **Cause:** the project has no crouch-walk clip, so the arms still played the standing clips under a bent torso. Crouched, the hands hung about 10 above the floor with straight fingers and the right palm turned up. While sneaking, the normal arm swing made them pop in and out at the screen edges.
+
+**How it works**
+
+- Crouched, both hands are placed by IK (`SolveHands` / `HandOne` in `BP_PlayerBody`, called at the end of `PushAnim`):
+  - Still: they hang loosely in front of the knees and move a little with the breathing.
+  - Walking: they come up in a careful guard, palms down.
+  - The swing is driven by the real foot positions (each hand goes with the opposite foot), so it follows the walking speed.
+  - When the view turns, the hands trail slightly behind.
+- Fingers are relaxed in every pose and close to a loose fist when running. Standing and running also got more elbow bend.
+- `HandA` blends the IK in with the crouch. It is 0 when standing, in the air and on the slide.
+- `ABP_PlayerBody` got new nodes before the foot IK: two arm IKs, two hand rotations and 28 finger rotations. New inputs: `HandPosL/R`, `ElbowL/R`, `HandRotL/R`, `FingRot`, `HandA`.
+
+**Tunables** (`PlayerBody|Hands`; the pawn's component holds the same values as the CDO, so change both)
+
+| Variable | Value | Meaning |
+|---|---|---|
+| `HandIdleL` / `HandIdleR` | (17,14,−45) / (10,15,−42) | hand position when still: forward, outward, up from the eye |
+| `HandWalkL` / `HandWalkR` | (19,16,−37) / (15,17,−34) | the same while sneaking |
+| `HandSwing` | (6,−2,3.5) | size of the swing |
+| `FingIdle` / `FingWalk`, `ThumbIdle` / `ThumbWalk` | | where the fingers and the thumb side point: forward, inward, up |
+| `FingStand` / `FingCrouch` / `FingRun` | 26 / 40 / 52 | finger curl in degrees |
+| `WalkElbow` / `RunElbow` | 8 / 24 | extra elbow bend when standing |
+| `HandLag`, `HandBreath`, `HandK` | 0.018, 0.9, 10 | trailing on turns, breathing, swing smoothing |
+
+**Debug:** `bLogHand` + `HandBones` log hand bone axes (`BODY H`). Helpers in `Saved/SWB_work`: `hands.ps1` (contact sheet of a run), `zoom.ps1` (close-ups), `handstat.py` (range, speed and nearest body part per segment). The crouch key is a toggle; at low fps a 200 ms key press was missed.
+
+**PIE results**
+
+- Compile 0/0 (warnings as errors) for BP_PlayerBody and both anim blueprints; the pawn compiles; no Blueprint runtime errors.
+- Real keys: crouch, then W. The hands come up, swing with the steps and settle again after stopping.
+- Sneaking at 30 fps: the hands move ≤ 1.7 uu per frame, and the swing follows the opposite foot (correlation 0.81).
+- 14 poses looking down (stand, walk, run, crouch still, forward, back, both sides, both leans, turning): the nearest body part stays ≥ 27 from the camera.
+- Slide: the seated hands are within 2 of the earlier positions, so that pose is unchanged.
+
+**Caveats**
+
+- Not played by a person. "Like Outlast" was judged from screenshots, not from motion at full frame rate; the last pose test ran at about 5 fps because of the CPU throttling.
+- The hands do not react to walls or objects; they pass through a wall that is closer than about 40.
+- The whale, shark and wolf scenes were not run again.
