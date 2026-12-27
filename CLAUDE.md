@@ -273,6 +273,19 @@ Method: Blueprint only, edited over MCP (`BlueprintTools.write_graph_dsl` + `Obj
   - In a normal run the camera ended at 15.9 s with lock time 23.9 s.
 - **PIE (DebugMoveTest 2, then reset to 0):** reveal call at 5.5 s faded out the still-playing call, with 0 errors. CAM end 15.87 s, unlock OK, and later calls 21–26 s apart.
 
+### Start marker hidden in the game (2026-12-27) — BP saved
+
+- **Backup:** `Saved/Backup/WhaleStartCutscene_20261227/` (BP uasset, the cube's actor package, CLAUDE.md).
+- **Request:** hide the user's marker cube `WhaleStartCutscene` (100349, 35422, 6857) and turn off its collision in the game. It did **not** stop the cutscene from starting: the trigger edge (x 100157) comes before the cube, so the player is locked in front of it. It was in view there and in the way afterwards.
+- **How it works:** the placed cube is not edited; it stays visible in the editor.
+  - `EventBeginPlay` starts a looping 0.5 s timer on the new function `HideMarkerTick`.
+  - The function does one short line trace (`MarkerTraceA` → `MarkerTraceB`). If the hit actor's name contains `MarkerName`, it hides that actor and turns its collision off. The timer keeps running because World Partition can load the cube later, or again.
+  - Off: `HideStartMarker` false (category `WhaleCutscene|Marker`). If the cube is moved, update the two trace points.
+- **PIE (real W key):** compile 0/0. `[LUCID] MARKER WhaleStartCutscene hidden, collision off` appeared 0.7 s after the whale was ready, and the cube's `bHidden` read true. The cutscene ran as before (intro done 14.24 s, CAM end 15.77 s, unlock OK).
+- **The figure on the cube (same day, second request: "hide the figure too"):** the `Player` SkeletalMeshActor `…UAID_BCFCE7F1B56BBCFA02_1077599635` at the same spot stopped the player at x 100310 after the cutscene. It is now hidden with its collision off in the same way.
+  - `HideMarkerTick` first calls the new function `HideFigureTick`. Its own values: `HideStartFigure`, `FigureName`, `FigureTraceA` → `FigureTraceB` (same category).
+  - Backup: `Saved/Backup/WhaleStartFigure_20261227_144322/`. No sequence or other asset that was searched refers to the figure (files over 12 MB, or 6 MB outside `Content/LUCID`, were skipped).
+  - PIE (real W key): compile 0/0. Both `MARKER` lines appeared before the player reached the trigger. The cutscene ran as before (intro done 14.25 s, CAM end 15.88 s, unlock OK). The player then walked from x 100162 to x 100756 in 3 s of W, straight through the spot; 30 traces across it hit nothing. No Blueprint runtime errors.
 ### Assumptions and caveats
 
 - The ceiling is taken to be the water surface (z 9306), and the whale is not checked above it.
@@ -603,7 +616,7 @@ Method: Blueprint only, edited over MCP. The whale cutscene was not touched. Sin
 - **18:31:** the editor was reopened and **every** package in Restore Packages was accepted. That wrote three autosaves into Content:
   - `BP_SheepWolfBeat` (Auto3: the run6 graphs plus the new variables; compiles 0/0).
   - The SWB actor package.
-  - `BP_HandHeldCamera_Pawn` (Auto1). This one was dirty only from a read, so the content is unchanged but the bytes are new.
+  - `BP_HandHeldCamera_Pawn` (Auto1). This one was dirty from a read. **Corrected on 12-27:** the content was not unchanged, the read had deleted its Event Tick (see "Camera sway" in the PlayerBody section).
   - The pawn file before the crash was the 12-10 save, which was already different from git HEAD. Those exact bytes aren't backed up.
 - **Backup** before v4: `Saved/Backup/SheepWolfBeat_v4_20261213_173642/` (BP, actor package, CLAUDE.md, DSL).
 - **DSL source:** `Saved/SWB_work/swb_v4_add.txt` (macro form; read after swb_v2 + swb_v3_add). Expander template: `Saved/SWB_work/expander_v4.py`.
@@ -1074,7 +1087,7 @@ Method: Blueprint only, over MCP. No team BP, mesh, anim or placed actor was edi
 **v3 caveats**
 
 - Not played by a person, and not listened to. The game mix was **not** recorded this time (that needs the game window in front); the level of the new sounds was only calculated from the source files, with stand-ins for the metal ram, splash and hit sounds.
-- The whole editor sometimes drops to 6–8 fps for 10–30 s while PIE runs, also before the scene starts. The slow frames are CPU time spread over everything (HorrorEngine timers, fish schools, editor UI, Mass); GPU stayed at 12–18 ms. The cause was not found. Windows was on the "Silent" power plan. Not measured in a packaged build.
+- The whole editor sometimes drops to 6–8 fps for 10–30 s while PIE runs, also before the scene starts. The slow frames are CPU time spread over everything (HorrorEngine timers, fish schools, editor UI, Mass); GPU stayed at 12–18 ms. **Cause found on 12-27:** the laptop (ROG Strix, on mains) is in the "Silent" power mode. After about 10 s of load the CPU drops from ~180% to 23% of its base speed. It is not the game. Not measured in a packaged build.
 - Clearances are tight (calculated): stairs 3, cage side 12, tunnel opening 19, bend wall 32. The stairs were not checked in a look-back run.
 - The user's static `Shark_Swim_3` still stands beside the cage, so two sharks can be seen during the chase.
 - The fish is still the greybox mesh.
@@ -1122,8 +1135,109 @@ Method: Blueprint only, over MCP. No team BP, mesh, anim or placed actor was edi
 - Walking 230: caught at 4.1 s. Stopping inside the cage: caught → retry → the lunge plays again → ran to the end.
 - Lamps and `Shark_Swim_3` were back to normal after the scene.
 
+**The 7 new sounds are in use (2026-12-27) — BP + sounds saved 12:20**
+
+- `S_SC_Chomp1-3`, `S_SC_Gnash1-2`, `S_SC_Lunge`, `S_SC_Stumble` are imported and set in `SndChomps`, `SndGnashes`, `SndLunge`, `SndStumble` (CDO; the placed actor file stores no sound overrides). Before that, older sounds stood in.
+- Backup before the change: `Saved/Backup/SharkChase_v4snd_20261227_122021/`.
+- What had held up the import was Unreal's question "7 changes to source content files … import them?" (`bPromptBeforeAutoImporting`), not the window being in the background. It can be answered over MCP: SlateInspector `Click` on "Import" only gives the button focus, then `PressKey` Enter presses it. Read the text and the file count first.
+- PIE, one sprint run: compile 0/0, no errors from this BP. Escaped at 23.5 s, smallest gap 953. The chasing shark's bites logged from chase start to the slide, lunge hit + 5 bar bites, lamps and shark restored.
+
 **v4 caveats**
 
-- **The 7 new sounds are not in use yet.** The wavs (`S_SC_Chomp1-3`, `S_SC_Gnash1-2`, `S_SC_Lunge`, `S_SC_Stumble`) are in the `Audio` folder, but Unreal only imports them when its window is in front. Until then the BP uses `S_SC_Snap1/2`, `S_SC_Clang3` and `S_SC_Swoosh3`, and `SndStumble` is empty. After the import, set `SndChomps`, `SndGnashes`, `SndLunge`, `SndStumble` from `shark_v4_extra.json`.
+- Port 8000 can belong to another open project (it was BouncyBuddies on 12-26). Check which project the running editor has before using the MCP.
 - Not played by a person and not listened to. The summed level at the impact was only calculated, with stand-ins for the metal and voice recordings: about 0.5 ms over full scale.
 - The lunge shark uses the placed actor's position. If `Shark_Swim_3` is moved more than a little, check that the head still fits between two cage ribs.
+
+## PlayerBody — visible first-person body on BP_HandHeldCamera_Pawn (2026-12-27) — saved
+
+Method: Blueprint only, over MCP. Request: put the `Player` skeletal mesh on the pawn, retarget `BS_Idle_Walk_Run` to it, keep the pawn's camera turn and camera shake, and never show the mesh from inside when looking down.
+
+- **Backup** (before any change): `Saved/Backup/PlayerBody_20261227_123614/` (the pawn uasset, CLAUDE.md). To revert: close the editor, copy the pawn uasset back, delete `/Game/LUCID/PlayerBody/`.
+- **Pawn change** (`/Game/HandHeldCameraSystem/Blueprints/BP_HandHeldCamera_Pawn`): three components were added. No pawn graph and no existing component was changed.
+
+  | Component | What it is |
+  |---|---|
+  | `PlayerBodyMesh` | Player mesh, `ABP_PlayerBody`, scale 0.94, yaw −90, no collision, no shadow. The head and neck are hidden (`HideBone` neck_01) |
+  | `PlayerBodyShadow` | the same body with a head, hidden from the owner; only its shadow is seen |
+  | `PlayerBody` | the logic (`BP_PlayerBody`, an actor component) |
+
+- **`CharacterMesh0` must stay empty and unrotated.** The pawn's Move Forward/Right take their direction from it. With a −90 yaw on it, W walked sideways.
+- **Assets** in `/Game/LUCID/PlayerBody/`:
+  - `Loco/`: 22 clips and blend spaces retargeted from `ABP_Unarmed` (the owner of `BS_Idle_Walk_Run`) with the existing retargeter `Characters/Player/AtcivationMocapToPlayer`. The mannequin assets are untouched.
+  - `ABP_PlayerBody`, `ABP_PlayerBodyShadow`, `BP_PlayerBody`.
+  - `BP_PB_RetargetTool` / `BP_PB_RetargetTask`: helpers for retargeting more clips. Not used by the game.
+- **Source:** `Saved/SWB_work/body_v1.txt` (macro form), `body_vars.json`, id cache `varmap_body.json`, expander `expand_body.py` → `body_codes/`.
+
+### How it works
+
+- The body follows the camera; nothing is ever written to the camera, so the turn feel and the shake are the pawn's own.
+- `ReadCamera` reads the spring arm end (before the handheld shake), `SolvePose` works out the pose, `PlaceBody` puts the neck `NeckBack` 8 behind and about 20 below the camera.
+- **Looking down:** the body moves back by up to `LookFwd` 11.
+- **Turning on the spot:** the feet stay planted until the view is `TurnStart` 55° away, then the body steps round. While walking it faces the view.
+- **Crouch:** read from the capsule and camera height (`CrouchDrop` 81, `CrouchBend` 68). Also handles lean, stairs and slopes (a foot trace per leg).
+- **Slides** (`BP_ES_EscapeSlide`, `BP_PL_HelixSlide`): they lower the camera component itself by 60, not through the arm. The body sees that offset and sits down (`SitA`, `SitBack` 14, `SitReach` 62), then stands up at the end.
+- **Cutscenes:** the body hides when the view target is not the pawn (WolfHunt), and comes back afterwards.
+- `ABP_PlayerBody`: the template's own update event is **disconnected**. It overwrote speed, direction and falling every frame. `PushAnim` sends all of them.
+- **Switches** (`PlayerBody|Tuning`): `bEnabled`, `bShadow`, `bShadowOffWithLamp` (default false; the camera flashlight is not blocked by the shadow head).
+
+### Debug (all off on the CDO and on the pawn)
+
+- `DbgMode` 1 = drives the pawn through the `Dbg…` arrays (time, yaw speed, pitch, speed, capsule height, lean, direction, side view); 2 = holds the pawn at `DbgHold` until `DbgDelay`, then only takes screenshots (`bDbgShots`, `DbgShotAt`).
+- `bLogFrames` → `[LUCID] BODY F / B`: body parts relative to the camera, and foot positions.
+- Helpers in `Saved/SWB_work`: `keydrive.ps1` (sends real keys to the PIE window), `bodylog.ps1`, `keylog.ps1`, `camstat.ps1`, `slip.ps1` (planted-foot slip).
+
+### PIE results
+
+- Compile 0/0 for `BP_PlayerBody` and both anim blueprints (warnings as errors); the pawn compiles. No Blueprint runtime errors from the body.
+- **Clipping:** in 14 poses (stand, walk, run, strafe, back, lean both ways, crouch, crouch-walk, turn, jump) the nearest body part stays ≥ 20 from the camera. On the slide the smallest distance was 17.
+- **Look-down limit:** the pawn clamps the pitch to −55° every frame, about −56° with the sway. The collar opening is not visible at −60°; it starts to show at −65°.
+- **Camera A/B** (body off and on, same drive): the spread of pitch, yaw, roll and position is the same within 0.1°. This test missed that the sway was already dead in both runs (see "Camera sway" below).
+- **Planted-foot slip:** run (427) 129 → 31 uu/s, walk (200) 37 → 20 uu/s, after disconnecting the template update. Newer numbers are in "Camera sway" below.
+- Scenes with the body: whale cutscene, shark chase (staggers, stairs), the whole escape slide to the end, WolfHunt (body hidden 6.3–19.1 s, then back).
+
+### Caveats
+
+- Not played by a person with a mouse. W/A/S/D and Ctrl were sent as real keys; Q, E, Space and Shift had no effect when sent that way, so lean, jump and sprint were tested with the debug drive.
+- The team's `BP_PL_HelixSlide` was not run. It lowers the camera the same way as the escape slide.
+- The anim driver fix came after the whale, shark and wolf runs. The poses, the walk and the slide were tested again afterwards; those three scenes were not.
+- If someone raises the look-down limit past −60°, the open collar will be visible: raise `LookFwd` or keep the limit.
+- If the player reaches `CutSceneWolfComing` without having started the sheep scene (only by skipping), BP_SheepWolfBeat ends WolfHunt with the wolf at (0, 0, 0). Seen in a test that started in the tunnel; not changed.
+- The user's marker cube `WhaleStartCutscene` and the `Player` figure on it stand in the middle of `TRG_WhaleDeck`. Both are now hidden in the game with collision off; see "Start marker hidden in the game" in the BP_WhaleCutscene section.
+
+### Camera sway restored, walk/run matched to the real speed (2026-12-27, afternoon) — pawn + BP_PlayerBody saved 15:14
+
+- **Backup** before this change: `Saved/Backup/PlayerBody_Gait_20261227_145533/` (pawn, BP_PlayerBody, both anim blueprints, the blend space, CLAUDE.md, `src/`).
+- **Request:** the pawn's camera no longer swayed; relate the animation to the walking speed; check that the right run pose is used.
+
+**Camera sway**
+
+- Cause: the `Event Tick` node was missing from the pawn's EventGraph, so the whole collapsed "Event Tick" graph never ran: sway speed, camera zoom, footstep volume, stamina, breathing.
+- Fix: a new Event Tick node connected to that collapsed graph (`K2Node_Composite_15`). Nothing else in the pawn was changed. Compared with the 12-18 file, nothing else is missing.
+- It was lost twice on this machine: 12-13 (restored by a teammate in commit 225c15191) and 12-24 at about 02:04–02:18. It is also missing in commit a7bec495b.
+- **Why:** the MCP tool `read_graph_dsl`. The collapsed graph is itself called "Event Tick". To look up default values, the tool creates a node of that name and then removes it, and for an event that is the real node. This comes from reading the tool's code and matches the times; it was not repeated as a test.
+- **Rules:**
+  - Never use `read_graph_dsl`, `get_node_type_pins` or `write_graph_dsl` on `BP_HandHeldCamera_Pawn`. Use `find_nodes` + `get_node_infos`.
+  - After any save of the pawn, check that the file still contains `ReceiveTick`.
+
+**Walk and run**
+
+- Before: walking at 200 showed about 2/3 of the walk mixed with idle, and running at 427 showed a mix of walk and run. The clips always played at normal speed.
+- Now `PushAnim` picks the pose from the real speed: full walk up to `RunFrom` 230, full run from `RunTo` 380, a blend between.
+- The play rate = real speed / the speed the clip was made for (`WalkRef` 248, `RunRef` 505, measured), limited to `RateMin` 0.6 … `RateMax` 1.35 and eased with `RateK` 8. Below `RateMin` the stride gets shorter instead.
+- The rate is set with `GlobalAnimRateScale` on `PlayerBodyMesh`; it is 1 in the air and on the slide. The run clips are the Jog set from `BS_Idle_Walk_Run`.
+- `StrideScale` is no longer used.
+- Log: `BODY F` now has `run=` and `rate=`. New helper: `Saved/SWB_work/gait.ps1` (speed, clip ground speed, foot slip per segment).
+
+**PIE results**
+
+- Compile 0/0 for BP_PlayerBody (warnings as errors); the pawn compiles; no Blueprint runtime errors.
+- Sway (standard deviation): standing pitch 0.07°, roll 0.05°; walking 0.8° / 0.6°; running 1.2° / 1.0°. Before the fix all three were 0.04–0.08°.
+- Planted-foot slip in uu/s: walk 4–18 in all directions, slow walk (84) 13, run 15–45. The clip's ground speed is within about 10% of the real speed.
+- Body clearance with the sway on: the nearest body part stays ≥ 20.7 from the camera, also when looking down at −55° in walk, run, crouch, lean and backward run.
+- Shark chase with the real sprint: escaped at 20.8 s, smallest gap 979. Stamina 100 → 55, so a full sprint lasts about 44 s.
+
+**Caveats**
+
+- Not played by a person. Movement came from the debug drive and the shark's sprint test, not from a real keyboard.
+- The wolf chase was not run again. Its ~30 s sprint should use about 70 of the 100 stamina (calculated). At 0 the pawn drops to a walk for 3 s.
+- With the CPU throttled (see the SharkChase v3 caveats) PIE runs at about 5 fps, so foot-slip samples were taken in short runs.
