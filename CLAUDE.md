@@ -1286,3 +1286,87 @@ Method: Blueprint only, over MCP. Request: put the `Player` skeletal mesh on the
 - Not played by a person. "Like Outlast" was judged from screenshots, not from motion at full frame rate; the last pose test ran at about 5 fps because of the CPU throttling.
 - The hands do not react to walls or objects; they pass through a wall that is closer than about 40.
 - The whale, shark and wolf scenes were not run again.
+
+### Crouch clips from the Game Animation Sample (2026-12-28, afternoon) — pawn, BP_PlayerBody, ABP_PlayerBody and `Crouch/` saved 14:50
+
+**This replaces the crouch part of "Natural hands, crouch and sneak" above** (the `hand…`, `FingCrouch` and `Thumb…` values there are the old ones). Standing, running, jump and slide are unchanged.
+
+- **Request:** the user added a Crouch pack (`/Game/Characters/UEFN_Mannequin/Animations/Crouch`) and asked to pick the usable poses and retarget them.
+- **Backup:** `Saved/Backup/PlayerBody_Crouch_20261228_141830/` (PlayerBody folder, pawn, CLAUDE.md, `src/`).
+- **Retargeted** to `/Game/LUCID/PlayerBody/Crouch/` with the existing `Characters/Player/Retatget/SKM_UEFN_MannequinToPlayer` (source clips not edited; notifies and curves stripped from my copies):
+  - `PB_M_Neutral_Crouch_Idle_Loop` and `PB_M_Neutral_Crouch_Loop_{F,FL,FR,LL,RL,B,BL,BR}`, blended in `PB_BS_Crouch` (direction −180…180, speed 0 = idle, 300 = walk).
+  - Not used: stand↔crouch transitions (2.5 s, the pawn crouches much faster), starts/stops/pivots and turn-in-place (made for motion matching), `LR`/`RR` (their shoulders are turned differently from F/B), Relaxed (slower style).
+- **How it works:**
+  - `ABP_PlayerBody`: the crouch blend space is mixed over the normal pose by `CrouchClipA`; `CrouchY` / `CrouchDir` pick the clip.
+  - The clip's neck is 90–97 above the floor, but the crouched camera is only about 71. `SolvePose` lowers the pelvis and bends the torso further (`CrBendI/W`, `CrNeckUp`, `CrNeckBack`) so the neck stays behind the camera.
+  - The clips hold the right shoulder 15–25° back; `CrTwistI/W` turns the spine back so both arms reach forward.
+  - The play rate follows the real speed: `CrFwdRef` 200, `CrSideRef` 178, `CrBackRef` 160 (measured from the clips).
+  - The hands are still placed by IK in front of the knees, but their swing is now the clip's own (`ik_hand_l/r`, copied before the extra bend, times `HandClipG`). `HDvA` lets it in only once the crouch is reached.
+  - `ThumbRot` (variable on `ABP_PlayerBody`, pitch 22) closes the thumb; without it the hands looked like claws.
+- **Values** (CDO = pawn component): `HandIdleL` (13,12,−42), `HandIdleR` (9,13,−40), `HandWalkL` (15,15,−36), `HandWalkR` (12,16,−34), `ThumbIdle` (.25,.9,.35), `ThumbWalk` (.1,.85,.45), `FingCrouch` 6.
+- **Switch:** `bCrouchClip` false = no crouch clips, but the hand values stay the new ones; for the exact old look use the backup.
+- **Retarget helper:** `BP_PB_RetargetTask` can now do a list (`AssetsIn`), log bone poses (`bProbe`) and strip notifies and curves (`StripIn`).
+- While test screenshots are on (`bDbgShots`), motion blur is off (`ShowFlag.MotionBlur`); it is restored only when a `DbgMode` 1 run reaches `DBG DONE`.
+
+**PIE results**
+
+- Compile 0/0 (warnings as errors) for BP_PlayerBody and both anim blueprints; the pawn compiles; no Blueprint runtime errors in any run; `ReceiveTick` still in the pawn.
+- Crouch-walk at 200, six directions: clip ground speed 193–198, planted-foot slip 8–14 uu/s.
+- Nearest bone to the camera: 20–31 in most crouch poses, 19 in one of the two leans (the left upper arm, behind the camera). Nothing cut open in the screenshots.
+- Real CTRL, W and D keys: crouch, sneak, strafe, stand up. Stand, walk, run, jump, lean and the escape slide were run again and look as before.
+
+**Caveats**
+
+- Not played by a person. The hands were judged from still pictures, not in motion.
+- The thumb, palm, finger and still-hand values were changed last; the foot-slip, slide and stand/run checks were made before that. They only act through the crouch hand blend.
+- The whale, shark and wolf scenes were not run again.
+- **The pack import overwrote files that were already in the project:** 879 clips in `UEFN_Mannequin/Animations`, plus its meshes, rigs, textures and `Blueprints` (`AnimNotifies`, `Data`, cameras). They show as modified in git. Nothing in LUCID was changed by it. Not reverted; check it with the team before committing.
+
+### Crouch arms straight from the clip (2026-12-28, 15:16) — pawn, BP_PlayerBody and ABP_PlayerBody saved
+
+**This replaces the hand part of the section above** (IK hands in front of the knees, `ThumbRot`, `HandClipG`, finger values).
+
+- **Request:** the user showed `PB_BS_Crouch` and asked for exactly those arms in the crouch: hanging naturally, not held up in front.
+- **Backup:** `Saved/Backup/PlayerBody_ClipArms_20261228_150003/`.
+- **How it works:**
+  - `HandIK` 0 switches the hand IK, hand rotation and thumb rotation off; `FingCrouch` 0 leaves the clip's own fingers.
+  - `PushAnim` undoes the extra torso bend, the chest turn and the side lean on the upper arms, so the arms keep the direction the clip gives them.
+  - The torso in the game bends about 60° more than in the clip (the crouched camera is only 71 above the floor, the clip's neck is at 90). The shoulders are therefore lower, so the elbows bend a little more to keep the fingers off the floor: `CrArmBack` 18, `CrForeUp` 37.
+  - Standing still, the right knee points outward under the right shoulder. That arm hangs in front of the knee: `CrArmBackR` −12, `CrForeUpR` 24. While walking both arms use the same values.
+  - Leaning (Q/E): the elbow on the low side bends more.
+  - `ABP_PlayerBody`: new inputs `ArmRotR` / `ForeRotR` for the right arm.
+- **In first person the hands are at the sides and behind the camera, so they are normally not visible while crouched**, as in the clip. To get the earlier hands in view again: `HandIK` 1, `FingCrouch` 6 (they were tuned with these; not tested together with the new arm values).
+- **PIE:** compile 0/0, no Blueprint runtime errors, real CTRL + W keys OK.
+  - Seen from both sides and the front: arms clear of the knees, wrists 21–26 above the floor when still, 13 or more while sneaking.
+  - Looking down at −55° in every direction, both leans, turning, standing up and down: nothing cut open; nearest body part 19 or more from the camera.
+  - Standing, walking and the escape slide look as before.
+- **Caveats:** not played by a person; judged from still pictures. Lean was tested at ±40. Whale, shark and wolf scenes were not run again.
+
+### Crouch turning without the shoulders in view, feet planted on the floor (2026-12-28, 15:55) — pawn, BP_PlayerBody and ABP_PlayerBody saved
+
+- **Request:** while crouched, turning left/right still showed the mesh in front of the camera (user screenshot); and check whether the feet touch the floor.
+- **Backup:** `Saved/Backup/PlayerBody_CrouchTurn_20261228_152033/`.
+- **Cause of the mesh in view:** the body was allowed to lag up to 80° behind the view (`TurnMax`). Crouched, the shoulders are only 16 below the camera, so a fast turn put one of them in front of it. Earlier tests turned at 130°/s, too slow to show it.
+- **Body yaw:** crouched, the body always follows the view (`CrFollowK` 11, never more than `CrTurnMax` 30° behind). Standing: `TurnStart` 55 → 30, `TurnMax` 80 → 40.
+- **Feet** (new functions `FootPlant`, `FootOneL/R`, `FootStep`; category `PlayerBody|Feet`):
+  - Standing still or crouched still, each foot is fixed in the world. It steps when the body has turned `StepYaw` 36° or moved `StepDist` 13 away from it; one foot after the other (they may overlap in very fast turns), the one on the side of the turn first. `StepTime` 0.22, `StepLift` 5. When the view rests, both feet settle into the clip's pose.
+  - Off while walking, in the air and on the slides (`PlW` 0): there the clip moves the feet as before. Switch: `bFootPlant`.
+  - `ABP_PlayerBody`: new inputs `FootRotL` / `FootRotR` on the two ik_foot nodes (rotation additive).
+- **Sole height** (close-ups with the camera 1.5 above the floor): the crouched idle was exact. Standing, walking and running had the toes about 2 in the floor and the heel up: `StFootZ` 1.1, `StFootPit` 3.8°. Sneaking was about 1 too low: `CrFootZW` 1. A flat foot has the ball bone 4.4 above the floor.
+- **Order of calculation:** the two body meshes now tick after `BP_PlayerBody` (tick prerequisites in `SetupBody`), so the pose on screen uses this frame's values. Before, it was one frame late, and planted feet would have slid.
+- **Neck when starting to sneak:** it jumped forward for about 0.1 s. Now `CrNeckFF` 16 is taken off in the same frame, `CrNeckGap` 16.5 keeps the neck below the camera, `CrBlend` 1500 = 0.2 s from idle to walk, and the crouched clip speed comes from the camera speed.
+- **Debug:** with `bLogFrames` and bone names in `HandBones`, `BODY S` logs what was really on screen (camera space / world). `Saved/SWB_work/shownstat.py` prints per segment: how far neck, shoulders and forearms are out of view, foot slip, steps, foot height. `DbgCamR` / `DbgCamH` = distance / height of the side camera, `DbgFz` = foot height per segment.
+
+**PIE results**
+
+- Compile 0/0 (warnings as errors) for BP_PlayerBody and both anim blueprints; the pawn compiles; no Blueprint runtime errors; real CTRL + W keys OK; `ReceiveTick` still in the pawn.
+- Crouched, looking down at −55°, turning at up to 500°/s: still, sneaking in all directions, with lean, standing up and down: no neck or shoulder in the picture.
+- Planted feet move ≤ 0.1 per frame while the body turns; feet on the floor: ball 4.1–4.9 standing, walking and running.
+- Stairs in the sheep house: each foot stands on its own step. The escape slide looks as before.
+
+**Caveats**
+
+- Not played by a person; the turns were driven by the debug mode, not by a real mouse.
+- Seen only from outside: at the start of sneaking or in a fast turn a knee can dip into the floor for a few frames (hips are low because of the 71 camera height).
+- Standing and looking straight down while turning, the player sees their own chest at the bottom edge (closed surface).
+- Whale, shark and wolf scenes were not run again.
