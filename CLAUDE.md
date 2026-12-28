@@ -1148,6 +1148,10 @@ Method: Blueprint only, over MCP. No team BP, mesh, anim or placed actor was edi
 - Not played by a person and not listened to. The summed level at the impact was only calculated, with stand-ins for the metal and voice recordings: about 0.5 ms over full scale.
 - The lunge shark uses the placed actor's position. If `Shark_Swim_3` is moved more than a little, check that the head still fits between two cage ribs.
 
+### v5: the scene under water (2026-12-28) — BP saved
+
+- The tunnel is now flooded and the player swims. `bFlood`, `FloodK` 0.75, `FloodEyeZ` 5762, source `shark_v5.txt`: see "PlayerSwim" at the end of this file.
+
 ## PlayerBody — visible first-person body on BP_HandHeldCamera_Pawn (2026-12-27) — saved
 
 Method: Blueprint only, over MCP. Request: put the `Player` skeletal mesh on the pawn, retarget `BS_Idle_Walk_Run` to it, keep the pawn's camera turn and camera shake, and never show the mesh from inside when looking down.
@@ -1370,3 +1374,65 @@ Method: Blueprint only, over MCP. Request: put the `Player` skeletal mesh on the
 - Seen only from outside: at the start of sneaking or in a fast turn a knee can dip into the floor for a few frames (hips are low because of the 71 camera height).
 - Standing and looking straight down while turning, the player sees their own chest at the bottom edge (closed surface).
 - Whale, shark and wolf scenes were not run again.
+
+## PlayerSwim — the aquarium tunnel is flooded, the player swims through it (2026-12-28, night)
+
+Method: Blueprint only, over MCP. Request: entering the `SM_Shark_CatwalkGlass` zone switches to swimming in every direction, with the user's own swim clips, feel like GTA VI / Far Cry, "imagine the whole zone is flooded".
+
+- **Backup** (before any change): `Saved/Backup/PlayerSwim_20261228_201314/` (PlayerBody folder, pawn, BP_SharkChase, CLAUDE.md, `src/`).
+- **To switch it off:** `bEnabled` false on the placed `SwimZone` actor. To remove it: delete that actor.
+- **Placed actor:** `SwimZone` at (101315, 27500, 5950), outliner folder `Aquarium/Swim`, `bIsSpatiallyLoaded` false. **The user must save the level**, a new actor cannot be saved over MCP.
+- **Assets** in `/Game/LUCID/PlayerBody/Swim/` (the user's source clips there are not edited):
+  - `BP_SwimZone` (all the logic), `BP_SwimPre` (small helper component, see below).
+  - `PB/`: the three clips retargeted to the Player skeleton. `PB_Swimming_Anim` and `PB_Treading_Water_Anim` are used, `PB_Swimming_To_Edge_Anim` is not.
+  - `M_SW_Surface`, `M_SW_Underwater`, `M_SW_Bubble`, `M_SW_Speck`, `MPC_SW` (shared parameters).
+  - `Audio/S_SW_*`: 12 synthesized sounds, no music.
+- **Changed:** `BP_PlayerBody` and `ABP_PlayerBody` (swim pose, hands), three values on the pawn's `PlayerBody` component, `BP_SharkChase` (see "Shark scene"). The pawn's graphs were not touched.
+- **Source:** `Saved/SWB_work/swim_v1.txt` (macro form), `swim_vars.json`, `expand_swim.py` → `swim_codes/`; body part in `body_v1.txt`; shaders `sw_wave.txt`, `sw_surf.txt`, `sw_under.txt`; sounds `swim_synth.cs`; shark part `shark_v5.txt`.
+
+### How it works
+
+- **Water:** 11 boxes (`BoxC` / `BoxE`, world centre and half size): stair foot and lobby, door, glass tunnel, bend, cage, walkway, steps up to the slide. Box 0 has an open surface at z 5996, half way down the red stairs. The boxes are also the soft limit where the set has no collision (tunnel roof, cage).
+- **In:** wading down the stairs; swimming starts when the water is `SwimDepth` 115 deep. **Out:** up the stairs, when it is shallower than `ExitDepth` 95 and the head is near the surface.
+- **Controls:** the pawn's own keys, nothing rebound. W swims where the player looks (also straight up and down), A / D / S strafe and back, Space up, Ctrl or C down, the run key (Left Shift, or the pawn's `SprintKey`) swims fast. The run key is read directly: the pawn itself only starts to sprint on the ground (`CanRun` needs IsMovingOnGround), and its stamina is not used under water.
+- **Movement** (`SwimMove`): the capsule shrinks to 30 around the head (`SwimHH`), movement mode Flying. Speed 260 (`SwimSpeed`), fast 435 (`SprintSpeed`); the measured average is about 235 and 345, because every stroke pushes and glides (`ThrustAmp`) and turning costs speed. Soft start (`SwimAcc`), long glide after letting go (`SwimGlide`), slow sinking when still, a plunge at the start, a current that pulls toward the slide mouth.
+- **Camera:** the pawn's spring arm keeps its own feel. `BP_SwimPre` ticks before the PlayerController and removes the pawn's −55 / +80 pitch limit while swimming (now ±84). On top: bank in turns, a small bob with each kick, the pawn's camera shake at a low level.
+- **Body:** breast stroke while moving, treading water when still (`SwMove` blends). Hands follow keys around the camera in time with the stroke (`HpT`, `HpP`), so they are seen in first person.
+- **Tick order:** PlayerController → `SwimZone` → movement component → camera arm → `BP_PlayerBody` → body mesh. Never make the zone wait for the pawn: the pawn waits for its movement component, so that is a loop. Unreal then drops one of the links (log: "would form a cycle"), the pawn's own input moved the player at 880 uu/s.
+- **Look:** no fog. `M_SW_Underwater` is a post process that only bends, tints and darkens: slow wobble, red lost with distance, light net on near surfaces, water line across the lens, water running off after surfacing. Around the camera: floating dust, bubbles on breathing and plunging, a dim light that only reaches the player's body (lighting channel 1).
+- **Sound** (2D): under-water loop, plunge, surfacing, arm pull, kick, breath bubbles. Volumes `VolSw` 0.8, `VolAmb` 0.55.
+- **Hand-over:** when a cutscene locks the player the zone holds still and gives the camera away; when `BP_PL_HelixSlide` takes the player at the slide mouth, swimming ends by itself.
+
+### Shark scene (`BP_SharkChase`, `shark_v5.txt`)
+
+- `StartScene` checks whether the player is swimming (`bFlood`). Then the cutscene keeps the eye at `FloodEyeZ` 5762 (same height as standing), the shark's chase speed is × `FloodK` 0.75 (300–420 instead of 400–560), and no waterfall is shown through the broken glass.
+- Not flooded: everything as in v4.
+
+### Debug (all off on the CDO and on the placed actor; set only on the PIE actor)
+
+- `bLogFrames` → `[LUCID] SWIM F` per frame. Other tags: `READY`, `START`, `END <why>`, `ROUTE`, `SEG`.
+- `DbgMode` 1 = drives the player: segments `DbgDur` / `DbgIn` / `DbgYawV` / `DbgPit` / `DbgSpr`, or along `DbgRoute`; `DbgAng` > 0 = seen from outside; `bDbgShots`, `DbgShotEvery`; starts `DbgDelay` s after swimming begins.
+- Helpers in `Saved/SWB_work`: `swimrun.ps1` (waits for the run, prints a summary), `swimkeys.ps1` (real keys to the PIE window, one line per input state), `shiftkey.ps1` (holds Shift; a posted Shift message alone is released in the same frame), `sheet.ps1` (contact sheet).
+
+### Good to know when editing
+
+- After adding a component to `BP_SwimZone`, an already placed actor keeps it empty: remove `SwimZone` and place it again.
+- Water materials read `MPC_SW`, because `SetScalarParameterValue` in the DSL means the collection version.
+- If the tunnel is moved, change `BoxC` / `BoxE` / `SurfC` / `SurfE` (CDO and placed actor).
+
+### PIE results
+
+- Compile 0/0 (warnings as errors) for BP_SwimZone and BP_SharkChase; no Blueprint runtime errors in any run.
+- **Real keys:** walked down the stairs into the water, W / A / S / D, Space, Ctrl and Shift all work (normal max 242, fast max 356), back up the stairs and out. Ctrl in the water does not leave the player crouched; crouch and walking on land work as before.
+- **Whole route** (tunnel, bend, cage, walkway, steps, slide): the slide takes over and runs normally.
+- **Shark scene under water** (test drive along the route, fast): picked up with a real mouse click, both booms at 5.6 / 11.4 s, never caught, escaped. With `FloodK` 0.8 the smallest gap at about 5 fps was 691 and the jaw came within 254 (catch 235), so it was lowered to 0.75. The fast run was not repeated with 0.75.
+- Normal speed, not fast: caught after 4.6 and 5.2 s → killcam → retry starts under water. Standing still: caught after 2.2 s (with 0.8).
+- **Turning 300–500°/s**, looking from −80° to +70°, in all directions: no neck, shoulder or open mesh in the pictures.
+
+### Caveats
+
+- Not played by a person: keys and the click were sent to the PIE window, looking around was driven by the debug mode. The feel was judged from pictures and numbers.
+- Nobody has listened to the sounds, and the mix with the shark scene was not measured.
+- The laptop throttles its CPU after a while (about 5 fps in PIE, see SharkChase v3). At that rate the swimmer is about 15% slower.
+- The water is always there, also before the fish is picked up and before the glass breaks.
+- In the first seconds of the chase the hands can cross the lower edge of the picture; their colour follows the red alarm light.
