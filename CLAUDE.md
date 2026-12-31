@@ -1436,3 +1436,88 @@ Method: Blueprint only, over MCP. Request: entering the `SM_Shark_CatwalkGlass` 
 - The laptop throttles its CPU after a while (about 5 fps in PIE, see SharkChase v3). At that rate the swimmer is about 15% slower.
 - The water is always there, also before the fish is picked up and before the glass breaks.
 - In the first seconds of the chase the hands can cross the lower edge of the picture; their colour follows the red alarm light.
+
+## WolfChase — the rail-cart ride with the wolf, reworked (2026-12-31) — BP + sounds saved
+
+Method: Blueprint only, over MCP. Asset `/Game/LUCID/WolfChase/BP_WC_Chase` (placed as `WC_ChaseController`). Its EventGraph (825 nodes) was not touched; the functions it calls were rewritten and new ones added.
+
+- **Request:** a fiercer chase, no overlapping characters, the wolf never through the camera, and a real fall off the cart when the player dies.
+- **Backup:** `Saved/Backup/WolfChase_Feel_20261231_145445/` (BP, placed actor, CLAUDE.md). To revert: close the editor and copy the BP back.
+- **Source** (`Saved/SWB_work`): `wolf_v1.txt` (macro form), `wolf_data.py` (variables and values), `expand_wolf.py` → `wolf_codes/`, sounds `wolf_synth.cs`.
+- **The level does not have to be saved:** all values are on the CDO. The placed actor holds the same values in the editor only.
+
+### What happens
+
+| Beat | What the player sees | Key |
+|---|---|---|
+| 1 | The cart won't start, the wolf comes from behind | mash SPACE |
+| 2 | It rams the cart | none |
+| 3 | Runs alongside, two feints, then a real bite | A / D |
+| 4 | Dives into a side tunnel, bursts out ahead | A / D |
+| 5 | Clings to the back of the cart | mash SPACE |
+| 6 | Second ambush | A / D |
+| 7 | Low barrier, then it leaps over the player | C |
+| 8 | Last lunge, then the gate slams down on it and it goes quiet | A / D |
+
+- **Misses:** the first one = nearly thrown off, hangs on. The second = thrown off, then killed on the track (see "Death = fall, get up …" below). Then the ride restarts just before the beat where they died (`BackD`).
+- **No overlap:** the player body (`BP_PlayerBody`) is off during the ride and comes back at the end. The tunnel wolf and the sheep scene's wolf are stopped and hidden when the player boards (`TakeOver`, `StopSheep`).
+- **Camera guard** (`Guard`): every frame the wolf's bones are measured against the camera, and the wolf is pushed out to `GKeep` 55. Off: `bGuard`.
+- **Cart lamp** (`LampTick`): the `Lantern` fades and flutters while the wolf stands on the track ahead. At full power the wolf looked white. `LanB` 900, `LanFar` 2600, `LanMin` 0.05.
+- **Sound:** 9 new synthesized sounds `Audio/S_WC_*`, no music added. `VolAll` 0.62, `VolLoop` 1.3.
+
+### Tunables (`Wolf|…`)
+
+`RideV` 1350, `BoostV` 1700, `ClingV` 950, `QSlow` 0.55 (slow motion while a key is asked), `BeatW` (time per key), `MashN` 10, `BeatD` (where the beats are), `BackD` (retry points), `ShakeAmt` 1, `FovSpeed` 12, `FaceInt` 20 (light on the jaws at the bite).
+
+### Good to know when editing
+
+- **Never rewrite the function `AcVol` with write_graph_dsl.** In the DSL, `SetVolumeMultiplier` on an AudioComponent becomes a plain variable setter that a playing sound ignores. AcVol was wired by hand.
+- `BP_SwimZone` uses the same setter for its under-water loop (`swim_v1.txt` line 522). It is started at volume 0.001, so it probably stays almost silent. Read from the source only, not tested, not changed.
+- New components on the placed actor keep class defaults, so `WolfInit` sets the FaceLight at runtime.
+- The original functions AmbWolf, MakeBar, Caught, ResetRun, WolfAnim and EasePitch are not called any more. They were left in.
+
+### Debug (all off on the CDO and the placed actor; set on the PIE actor only)
+
+- `LogFrames` (per frame), `AutoPlay`, `DbgBeat` (start at a beat), `DbgFail` (beat to miss, 99 = all), `DbgWrong` (miss by a wrong key), `DbgRec` (records the mix to `Saved/BouncedWavFiles/wolf_mix.wav`), `DbgProbe`. `bLog` stays on: a few `[LUCID] WC` lines per ride.
+- Helpers: `wckeys.ps1` (real keys to the PIE window; `-Miss '3,4'`, `-NoStart`), `wcrec.ps1` / `wcsheet.ps1` (pictures), `wclog.ps1`, `wcsmooth.py`, `wcmix.py`.
+
+### PIE results
+
+- Compile 0/0 (warnings as errors), no Blueprint runtime errors from this BP in any run.
+- Real keys, whole ride: all beats, gate, end. Misses: hang, fall, retry, and on to the end.
+- Never pressing anything at beat 1: hit at 13 s, thrown off at 19 s, back on the cart.
+- From the sheep scene (driven by its debug mode): the wolf's chase stopped at boarding, one wolf on screen.
+- After the last change (the lamp) the ride was run in two parts: start to beat 6, and beat 6 to the end.
+- During the ride the wolf's place after the guard is ≥ 55 from the camera. At the death bite the jaws are pushed out by up to 66 in one frame, about 0.1 s before the black.
+- Mix: ride about −21 dB, hits −11 to −14 dB, gate −15 dB, 63 samples at full scale in the whole ride.
+
+### Caveats
+
+- Not played by a person, and nobody has listened to the sounds.
+- When the laptop throttles (about 6 fps) the ride runs in slow motion, because the time step is capped at 0.05 s; the sounds do not slow down.
+- The gate, side tunnels and barrier are the set's own places. If they are moved, change `BeatD`, `SlamD` and the `Amb…` values.
+
+### Death = fall, get up, then the KillcamWolf_Chaser pair (2026-12-31, evening) — BP saved
+
+**This replaces the old end of the fall** ("the wolf turns, comes back and bites, black").
+
+- **Request:** use the KillcamWolf_Chaser poses when the player falls off the cart, although they start from standing.
+- **Backup:** `Saved/Backup/WolfChase_Killcam_20261231_165912/`.
+- The sequence itself is not played or edited. Its two paired clips (`Anim_Wolf_Killcam_UE5`, `Anim_Player_Killcam_UE5`) run on this BP's own `WolfSK` and `HeroRider`.
+- **Timeline** (seconds after being thrown off; about 8 s to the retry, was 5.7):
+
+  | Time | What happens |
+  |---|---|
+  | 0–2.1 | Falls, bounces, rolls. The wolf runs past and turns round |
+  | 2.1–3.5 (`KcRise`, `KcAt`) | The player pushes up to standing, swaying; the wolf walks back in front |
+  | 3.5 | The pair starts: step back, pounce (+0.5), on the back (+1.1), mauled (+2.05) |
+  | 6.9 (`KcBlack` 3.42) | Hard cut to black, then the retry |
+
+- **Camera:** the head of the player clip, baked into `KcHP` / `KcHR` (every 0.025 s, in the wolf's space) by `wolf_data.py` from `kc_cam.json`. The clip's neck bends past straight up during the fall, so pitch is limited to 58, and yaw and roll are bridged there. Roll × `KcRoll` 0.6. While mauled it sits 10 further from the muzzle than the clip's head.
+- `KcWolf` / `KcBody` place the wolf and the body; the body is visible from +0.28 s, its head is hidden. The camera guard does not push during the pair (it would break the match).
+- **Tunables** (`Wolf|Kill`): `KcLight` 6 (light on the wolf's face), `KcDist` 419 (fixed by the clips), `KcPast` 800, `KcEye` 152, `KcEv` (times of the hits, sounds in `KcHit`).
+- **Off:** `bKillcam` false = the old bite ending.
+- `DbgProbe` now plays the pair beside the cart and logs the bones (`PW`, `PP`). Check script: `kc_chk.py` (camera speed and wolf distance per death), `kc_mix.py` (sound level).
+- **PIE:** compile 0/0, no Blueprint runtime errors. Tested deaths at beats 1, 4, 5, 6, 7 (low barrier) and 8 (at the gate), the switch off, and retry → end of the ride. Beat 1 with real keys, the others with the debug drive.
+  - No wolf mesh cut open in the pictures. Closest during the mauling: about 7 between the camera and the estimated head surface.
+- **Caveats:** not played by a person, sounds not listened to. Beats 4–7 were run before the last camera smoothing; beats 1 and 8 after it.
