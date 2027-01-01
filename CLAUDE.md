@@ -1450,11 +1450,11 @@ Method: Blueprint only, over MCP. Asset `/Game/LUCID/WolfChase/BP_WC_Chase` (pla
 
 | Beat | What the player sees | Key |
 |---|---|---|
-| 1 | The cart won't start, the wolf comes from behind | mash SPACE |
-| 2 | It rams the cart | none |
-| 3 | Runs alongside, two feints, then a real bite | A / D |
+| 1 | The cart won't start, the wolf comes from behind; too slow = it leaps and rams the player | mash SPACE |
+| 2 | It comes up close behind, no contact | none |
+| 3 | Runs alongside and leans in; bites once only if the key is missed | A / D |
 | 4 | Dives into a side tunnel, bursts out ahead | A / D |
-| 5 | Clings to the back of the cart | mash SPACE |
+| 5 | Front paws up on the back of the cart | mash SPACE |
 | 6 | Second ambush | A / D |
 | 7 | Low barrier, then it leaps over the player | C |
 | 8 | Last lunge, then the gate slams down on it and it goes quiet | A / D |
@@ -1521,3 +1521,224 @@ Method: Blueprint only, over MCP. Asset `/Game/LUCID/WolfChase/BP_WC_Chase` (pla
 - **PIE:** compile 0/0, no Blueprint runtime errors. Tested deaths at beats 1, 4, 5, 6, 7 (low barrier) and 8 (at the gate), the switch off, and retry → end of the ride. Beat 1 with real keys, the others with the debug drive.
   - No wolf mesh cut open in the pictures. Closest during the mauling: about 7 between the camera and the estimated head surface.
 - **Caveats:** not played by a person, sounds not listened to. Beats 4–7 were run before the last camera smoothing; beats 1 and 8 after it.
+
+### Bites only on a failed key, ram at the first shot, slower gaits (2027-01-01) — BP saved
+
+**This replaces the bites, feints, cling pose and gait values of the sections above.**
+
+- **Request:** the wolf snapped all the time. It should bite only when the player fails a key, once. First shot failed = it rams the player. Animations slower, to fit its size.
+- **Backup:** `Saved/Backup/WolfChase_BiteOnFail_20270101_130841/` (BP, CLAUDE.md, source files).
+- **Bite:** the function `Bite` may only be called after a fail (`BeatFail`, `WmAmb` while `MsD` > 0) and by the old death ending. The jaws shut `BiteHit` 0.31 s after the call, which is also when the hit lands. Log: `[LUCID] WC BITE beat=`.
+  - Beats 3 and 8: bite from the side. Beats 4 and 6: bite in passing; with the wrong key the wolf leaps into the player instead, no bite. Beat 7: the barrier hits, no bite.
+  - Beat 5: bites inside the paws clip (1.84 open → 2.11 shut), so there is no clip change. Switching to `eurasian_wolf_attack` there put the chest through the camera.
+  - The mauling in the killcam (after the second miss) is unchanged.
+- **Ram** (`WmRam`, wolf mode 18, beat 1): the leap in `Anim_Wolf_Killcam_UE5` (clip time 0.26 → 1.12), started at `RamFrom` −800, hit at clip time `RamHitU` 0.78 with the root at `RamTo` −580. The wolf then stands still for 3 s, so the second ram comes about 5 s after the first.
+- **Cling** (mode 2): same clip held around `ClingU` 1.68 ± `ClingUA` 0.16: front paws up, growling, no snapping. `ClingX` −728.
+- **Slower gaits:** `gallop_A2` and `canter_A2` (longer strides) instead of A1, times `AnimSlow` 0.85 (1 = feet match the ground exactly; lower = slower, feet slide a little). Gallop about 1.5 strides/s, was about 2.1. `WRate` = fixed rates for bite, howl, skid, stand. A gait is kept at least `GaitHold` 0.5 s.
+- **Checks:** `wcgait.py` prints clip rates, strides per second and the number of bites of the last ride.
+- **PIE:** compile 0/0, no Blueprint runtime errors. All keys right = 0 bites. One bite per miss at beats 3, 4, 5, 6, 8; wrong key at 3 and 4; ram twice → fall → killcam with real keys; whole ride with real keys, missing beat 4. Mix: 4 samples at full scale (before the last bite changes).
+- **Caveats:** not played by a person, sounds not listened to. During a side bite the legs hold the clip's standing lunge, because the project has no running bite.
+
+### The wolf turns round before the killcam with its own turn clip (2027-01-01, afternoon) — BP + clips saved 14:55
+
+**This replaces the wolf's way back in "Death = fall, get up …" above** (times 0–3.5 s there) and `KcRise` / `KcAt`.
+
+- **Request:** the wolf should come into the killcam more naturally, with a Turn animation if there is one, and not look as if it floats.
+- **Backup:** `Saved/Backup/WolfChase_KillTurn_20270101_141712/`.
+- **Cause:** it was never above the floor. The body was spun 180° on one point in 0.75 s while the walk/run clips kept playing, so the paws slid.
+- The project has no wolf Turn clip (only other skeletons). Two were made from the wolf's own trot and the first frame of `Anim_Wolf_Killcam_UE5`: `/Game/LUCID/WolfChase/Anim/A_WC_WolfTurn_L` and `_R` (2.625 s, 48 fps). The team's clips are not edited.
+- **What it does:** runs past, brakes, crouches, comes round with the head first and the spine bent, walks up and stops exactly in the first pose of the killcam pair.
+- **Timeline:** thrown off 0, turn starts 1.5, killcam `KcAt` 4.125 (was 3.5), player pushes up from `KcRise` 2.2. Retry about 0.6 s later than before.
+
+**How it works**
+
+- `KtSim` (from `Die`) runs the fall ahead in one go, so the place where the player comes to rest (`KtA`) is known at once. `WmTurn` leads the wolf past it at `KtV0` 860.
+- `KtStart` starts the clip. From then on the place and heading come from `KtL` / `KtR` (made together with the clip), set by `KtWolf`. **Clip and arrays belong together:** never change one alone, and don't change the clip's play rate.
+- `KtSt` = times of the step sounds.
+- **Room:** the turn needs `KtRoom` 900 of open floor ahead. Near the dividing walls (19900–22400 and 31850–33600 along the track) and the foot of the slope (38000) the player is thrown less far forward (`KtDiv`, `KtDivE`; log `TURN room`). If the set is moved, change these values.
+- **View:** while getting up the player looks at the wolf: `KtLook` 0.85 (share of the angle), `KtLookP` −13.
+- **Off:** `bKillTurn` false = the old spin (then also set `KcAt` 3.5, `KcRise` 2.1).
+
+**Making the clips again** (`Saved/SWB_work`, engine Python)
+
+- `wolf_turn.py` (path, steps, crouch, bend at the top of the file) → `wolf_turn.json`; prints how far each paw moves while down. `wolf_pack.py` → `wolf_clip/`. `wolfrig.py`, `wolf_poses.txt` = the source poses.
+- `/Game/LUCID/WolfChase/Tools/BP_WC_AnimTask` writes the keys into a clip: put the text parts into `WStr` and the rest into the `W…` arrays on its CDO, place `BP_WC_AnimTool` in the level, set `bRun`, remove it again. The arrays are emptied after use. The frame rate must be a multiple of the source clip's 24.
+- Then `wolf_data.py` for the arrays of the BP.
+
+**Debug** (off): `DbgTurnCam` = upright view of the turn from the player's place; together with `DbgProbe` it logs everything that stands on the track (`MAP`). `kt_chk.py` = paw slip in the game, from the `KT` log lines (`LogFrames`).
+
+**PIE results**
+
+- Compile 0/0 (warnings as errors); no Blueprint runtime errors.
+- Deaths at beats 1 (real keys), 4, 5, 6, 7 (slope) and 8, both clips: a paw that is down moves ≤ 0.9 uu, at 20–64 fps. On the slope the paws are about 2–7 above the floor, on flat ground 0–6.
+- In the killcam the wolf stays ≥ 154 from the camera until the pounce. Real keys: retry at beat 1 and on.
+- Before `KtRoom` the wolf walked through the dividing wall at beats 4 and 6; gone in the pictures.
+
+**Caveats**
+
+- Not played by a person; judged from pictures and numbers, not in motion. Step sounds not listened to.
+- Beat 3 was not tried as a death.
+
+### Cart stays on the rails, new mash shot, signal lamps at the ambush (2027-01-01, late afternoon) — BP saved
+
+**This replaces the lane movement, the cling shot (beat 5) and the ambush staging (beats 4, 6) of the sections above**, and the values of `BeatD`, `BeatW`, `BackD`.
+
+- **Request:** the cart left the rails in some shots; the SPACE shot with the wolf clinging to the cart looked funny; at the A/D ambush the player could not tell which way to press.
+- **Backup:** `Saved/Backup/WolfChase_RailMashDodge_20270101_150421/`.
+
+**Rails**
+
+- Cause: the old cart slid sideways on a spring. The set has parallel lines (−200, 0, +200) and two real forks (17505 and 29500 along the track, 2195 long), but no track joining the lines anywhere else.
+- `RailX` now gives the cart's line from the distance alone: it follows the two forks and five new crossovers. The cart turns with the track (`LnYaw`).
+- `RailBuild` lays the missing crossover rails at the start of the ride (660 cube pieces in one instanced mesh, material `MI_SE_Metal`). Runtime only, the set is not edited.
+- `XoA` / `XoB` = start / end of each crossover, `FkD` / `FkL` = the forks, `ChD` = last distance at which a beat may choose its line. If the set's track is moved, change these.
+- `SwHit`: clack, sparks and a jolt when the cart passes the points.
+- A new obstacle entry in `KtDiv` / `KtDivE` (41650–42500: the centre line is blocked there).
+
+**Mash shot (beat 5)**
+
+- The wolf no longer climbs on the cart. It hunts right behind it with its normal gait. The time running out brings it closer (`RrFar` −960 … `RrNear` −590), every press pushes it back (`ClPv`).
+- Success: it falls back into the dark. Failure: one bite from behind (`BiteRr`).
+- `RrLight` 11 = light on its face.
+
+**Ambush (beats 4, 6)**
+
+- The wolf already stands on its line before the key appears. It only comes out of the side passage when that is on its own side, so it never crosses the free line.
+- Two hanging signal lamps (`SigOn`): red over the wolf's line, green over the free one. `SgInt` 46 (light), `SgGlow` 0.9 (lens; higher = looks white), `SgSide`, `SgZ`, `SgBack`.
+- The camera looks straight at the fork. Only the right key is shown, on the side to go to (`PrX`; also at beats 3 and 8).
+- The cart slows to `ForkV` 1000 before the fork.
+
+**Checks:** `KtMap` (with `DbgProbe` + `DbgTurnCam`) now logs the rails; `railcols.py` turns that into rail positions.
+
+**PIE results**
+
+- Compile 0/0 (warnings as errors), no Blueprint runtime errors.
+- Real keys, whole ride, all right: 0 bites, through the gate to the end. Real keys with beats 3 and 6 missed: one bite each, fall, killcam, retry, end.
+- Debug drive: no key at 3, 4, 5; wrong key at 3, 4, 6, 7, 8; deaths at 4, 5, 6, 7, 8. The cart was on −200 / 0 / +200 (within 3) at the end of every set of points.
+- After the last change (the key ring no longer jumps to the middle while it fades) only beat 4 to the gate was run.
+
+**Caveats**
+
+- Not played by a person; judged from pictures and numbers. Sounds not listened to, mix not measured again.
+- Beat 1 (ram, death) was not run again; its code was not changed.
+
+### Every miss = a ram off the cart, then the killcam; the wolf threatens at the ambush (2027-01-01, evening) — BP + threat clip saved
+
+**This replaces the bites, the "first miss = hang on" rule at beats 3, 4, 5, 6, 8, and the still pose at the ambush.**
+
+- **Request:** the wolf should threaten while it waits at the A/D fork. All bite shots become ram shots that throw the player off the cart; the bite itself only comes in the killcam.
+- **Backups:** `Saved/Backup/WolfChase_ThreatBite_20270101_161143/` (before all of this), `Saved/Backup/WolfChase_RamAll_20270101_171526/` (sources before the rams).
+
+**Threat pose** (beats 4, 6, wolf mode 7)
+
+- New clip `/Game/LUCID/WolfChase/Anim/A_WC_WolfThreat` (3 s loop): roars with the head shaking, lifts a paw and slams it down, crouches, roars again. Made by `wolf_threat.py`, written with `BP_WC_AnimTask`. Clip id 9, rate `WRate[9]` 1.4. No team clip was edited.
+
+**Rams** (`bRamAll` true, category `Wolf|Ram`; functions `RamGo` and `WmRam`, wolf mode 18, `RmK` = kind)
+
+| Beat | `RmK` | What happens |
+|---|---|---|
+| 3, 8 (beside the cart) | 1 | Drops back a little, leaps in at `RamYaw` 32 degrees, player thrown off on the other side |
+| 4, 6 (ambush) | 2 | No key or wrong key: the cart goes onto the wolf's line, it leaps head-on. Short black-out at the hit; behind it the wolf is moved to the other side |
+| 5 (SPACE) | 0 | Gathers itself behind the cart and leaps, like the first shot |
+| 1 (start) | -1 | Unchanged: first ram = hit, second = thrown off |
+| 7 (barrier) | none | Unchanged: the barrier hits, first time = hangs on |
+
+- One ram at beats 3, 4, 5, 6, 8 = off the cart at once (rule in `Miss`). To give a second chance again, change that condition.
+- The leap is the one in `Anim_Wolf_Killcam_UE5`. `RamUb` 0.34 / `RamUs` 0.3 = clip time where it starts from behind / from the side (lower = longer wind-up). `RamLeap` 220 = length of the head-on leap.
+- Beat 5 now starts at 21700 (`BeatD`), its retry point is 20600 (`BackD`).
+- **Kept but switched off:** `bGrip` (the wolf bites the player's arm and shakes it, `Gb...` values, `M_WC_Blood`, `MI_WC_Blood`). To see it: `bRamAll` false and `bGrip` true. Both false = the older quick bites.
+
+**PIE results**
+
+- Compile 0/0 (warnings as errors), no Blueprint runtime errors.
+- Ram, fall, killcam and retry seen at beats 3, 4 (no key); 5, 6, 8 tested up to the killcam, 6 and 8 with the wrong key. 0 bites logged in all of them.
+- Real keys: beat 3 missed: ram, fall, killcam, back on the cart. Beat 1 never pressed: two rams, fall, retry. All keys right up to beat 7: no ram, no bite.
+- Beat 7 to the gate and beat 8 to the end of the ride, all right, with the debug drive.
+
+**Caveats**
+
+- Not played by a person; judged from pictures and the log. Sounds not listened to, mix not measured again.
+- One mistake now costs about 10 s (fall, killcam, retry), so the ride is harder than before.
+
+### The rams of the 15:45 version at every former bite (2027-01-01, night) — BP saved
+
+**This replaces the ram poses of the section above** (diagonal side ram, head-on ram with the killcam leap). Still valid from there: the threat pose, one ram = off the cart → killcam, beats 1 and 7 unchanged.
+
+- **Request:** use the rams of the "rails / mash / signal lamps" version (saved 15:45) and put them wherever that version still had a bite.
+- **Backup:** `Saved/Backup/WolfChase_RamOld_20270101_180210/`.
+
+| Beat | Ram now |
+|---|---|
+| 3, 8 (beside the cart) | The wolf falls back behind the cart and does the same straight chest leap as the first shot |
+| 5 (SPACE) | The same leap from behind |
+| 4, 6 (ambush) | The flying leap from the front (wolf mode 9, gallop leap), for no key as well as the wrong key |
+
+- At beats 3, 5 and 8 the player is thrown off as in the first shot; at 3 and 8 away from the wolf's side.
+- **Different from 15:45 at the ambush:** there the leap went over the ducking player without touching. Now the player does not duck, the leap is lower (`RamLeapH` 150, was `LeapH` 285) and the chest hits at `RamHitD` 540 before the wolf's place. About 0.1 s black hides the wolf passing over the player (`RmH`, `RmL`, `RmP0` in `Die` / `WmTurn`).
+- **Values:** `RamYaw` 0, `RamUb` 0.26, `RamUs` 0.14 (lower = longer wind-up). `bRamHead` true = the head-on ram of the section above instead of the flying leap.
+- **PIE:** compile 0/0 (warnings as errors), no Blueprint runtime errors, no bites logged.
+  - Debug drive: misses at 3, 4, 5, 8 and the wrong key at 6, each up to the killcam; retry seen at 5.
+  - Real keys: beat 4 missed: ram, fall, killcam, back on the cart, twice. First shot never mashed: two rams, fall, killcam, retry. Whole ride all right: no ram, no bite, done at 40.4 s.
+- **Caveats:** not played by a person, judged from pictures and the log; sounds not listened to.
+
+### Side slam beside the cart, two hits to fall (2027-01-01, late night) — BP saved
+
+**This replaces two things of the sections above:** "one ram = off the cart", and the chest leap from behind at beats 3 and 8.
+
+- **Request:** the wolf should ram from the side, and it should take two hits to fall, as before.
+- **Backup:** `Saved/Backup/WolfChase_SideRam_20270101_185943/`.
+- **Rule** (`Miss`): first miss = nearly thrown off, hangs on, the ride goes on. Second miss in the same run = thrown off, killcam, retry (the count starts again). `bRamOnce` true = one ram is enough.
+- **The start shot counts on its own** (fixed 2027-01-01, 19:3x, `St1`): `Misses` goes back to 0 when the cart starts. Before, a ram during the SPACE start was carried over, so the first A/D miss after it already threw the player off (seen in the user's own play log). Two rams during the start still mean a fall. Backup: `Saved/Backup/WolfChase_TwoMiss_20270101_192702/`. Real keys: start ram, beat 3 missed = hangs on, beat 4 missed = fall; never mashing = two rams, fall, retry.
+
+| Beat | Ram | After a first hit |
+|---|---|---|
+| 3, 8 (beside the cart) | New `WmSlam` (mode 10): swings out, slams in sideways with the shoulder | bounces off and drops back |
+| 5 (SPACE) | Chest leap from behind, unchanged | lands and drops back (mode 16) |
+| 4, 6 (ambush) | Flying leap from the front, unchanged | presses on the player for `RamPress` 0.15 s, then bounds over (`RamOverH` 330) |
+
+- **Side slam values:** `RmT1` 0.24 (wind-up), `RmT2` 0.46 (hit, s after the miss), `RmSo` 330 / `RmSi` 184 (distance to the side at the wind-up / at the hit; smaller = closer), `RmSx` 70 (forward shift).
+- After a first hit at beat 5 the wolf may start for the second ambush out of mode 16 (`St2`), and the cart gets no boost. Otherwise it was still behind the cart when the A/D key came up.
+- **PIE:** compile 0/0 (warnings as errors), no Blueprint runtime errors, no bites logged.
+  - Debug drive: first hit at 3, 4, 5, 6, 7, 8; second hit (fall, killcam) at 4, 6, 8; fall at 5 and 7 too.
+  - Real keys: beats 3 and 5 missed: hang, fall, killcam, back on the cart; beat 5 missed once more: hang, then beats 6-8 right. Whole ride all right: no ram, done at 40.5 s.
+- **Caveats:** not played by a person, judged from pictures and the log; sounds not listened to.
+
+### Climbing aboard, no more warp to the ambush, head follows the player, sparks and props (2027-01-01, 21:27) — BP, anim blueprint, clip, effects and 2 sounds saved
+
+**This replaces the way the wolf gets to the ambush (beats 4, 6).** Beats, misses, rams and the killcam are unchanged.
+
+- **Request:** a cool animation for getting on the cart; the wolf sometimes vanished and then popped up ahead; its head should follow the player at the ambush; Niagara sparks and set dressing.
+- **Backup:** `Saved/Backup/WolfChase_Board_20270101_194141/`.
+
+**Boarding** (`BoardGo` / `BoardTick` / `BoardHit` / `BoardBody`, off: `bBoard` false)
+
+- Walk up, left hand takes the pump, foot up, right hand follows, look up into the tunnel, then SPACE. Own clip `Anim/A_WC_Board`, made by `board_make.py` (also writes the eye path `board_cam.json`). Clip and eye path belong together. `BdRate` .72 = speed.
+- While the cart stands its lamp only glows (`LanIdle` .08), otherwise the SPACE ring is hard to read. `FaceLight` is set to 0 in `WolfInit`; its class default lit the whole cart white.
+- New steps, growl and a little wind while the wolf walks up to the standing cart (`ApVol` 1.6). Before, that part was silent for about 7 s.
+
+**Overtaking** (`WmOvt` mode 5, `WmCome` mode 6)
+
+- The wolf now passes the cart in plain view, runs ahead, turns with the `A_WC_WolfTurn` clip and stands under the red lamp. It is never moved while it can be seen.
+- It passes on the side it is already running on; crossing behind the cart filled the screen with fur. `OvNear` 300 = smallest distance to the side, `OvMax` 2700 = top speed.
+
+**Head** (`HeadLook`, off: `bHeadLook` false)
+
+- `Anim/ABP_WC_Wolf` turns neck and head toward the camera in the standing modes. `HdMax` 72, `HdSp` 5.
+
+**Effects and props**
+
+- `FX/NS_WC_Sparks`, `NS_WC_Grind`, `NS_WC_Dust`, `NS_WC_Debris`, `M_WC_Dust`, `M_WC_Rubble`; sounds `S_WC_Zap`, `S_WC_Smash` (`fx_synth.cs`). Off: `bFx` false.
+- Sparks at the wheels, at hits and at the gate; torn cables that spit sparks (`CbD`, `CbS`); dust and rubble from the ceiling (`CeilMin` / `CeilMax`).
+- Sparks are kept `FxMin` 520 from the eye and the flash is turned down close by (`FxNear`), otherwise they look like white blades.
+- 18 barrels and crates (`PpD` / `PpY` / `PpK`) that the wolf knocks over while overtaking. Built at runtime, the set is not edited. Off: `bProps` false.
+
+**Helpers:** `wcrec.ps1 -Start '<regex>'` waits for a log line. Read `wolf_mix.wav` only after the log says `WC done`.
+
+**PIE results**
+
+- Compile 0/0 (warnings as errors), no Blueprint runtime errors from this BP.
+- Real keys, all right: to the end, 0 bites. That ride was before the last changes (dust, passing side, sparks, lamp, approach sound).
+- Real keys after the passing-side fix: beats 4 and 6 missed = hang, fall, killcam, back on the cart, then to the end. Late at the start and beat 3 or 4 missed = hang, then to the end. Debug drive: wrong key at 6.
+- Mix: 4 samples at full scale in the whole ride. `ApVol` was raised from 1 to 1.6 after that recording.
+
+**Caveats:** not played by a person, sounds not listened to. The laptop dropped to a few fps in some runs, so motion was judged from pictures.
